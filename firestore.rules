@@ -1,0 +1,1332 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Reusable Validation Primitives
+    // -------------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidReportId(id) {
+      return id is string && id.size() >= 5 && id.size() <= 300 && id.matches('^(post|comment|user)_[a-zA-Z0-9_\\-]+_[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidUsernameId(id) {
+      return id is string && id.size() >= 3 && id.size() <= 20 && id.matches('^[a-z0-9_]{3,20}$');
+    }
+
+    function isValidAvatarColor(color) {
+      return color is string && color in ['cobalt', 'indigo', 'sky', 'emerald', 'amber', 'rose', 'slate', 'violet'];
+    }
+
+    function isValidAvatarPreset(preset) {
+      return preset is string && preset in ['initials', 'compass', 'book', 'code', 'atom', 'gamepad', 'palette', 'star'];
+    }
+
+    function isValidInterestsList(list) {
+      return list is list
+        && list.size() >= 1
+        && list.size() <= 9
+        && list.hasOnly([
+          'Mathematics',
+          'Science',
+          'Technology',
+          'Gaming',
+          'Creativity',
+          'Sports',
+          'Student Life',
+          'Business',
+          'Other'
+        ]);
+    }
+
+    function isValidTopic(topic) {
+      return topic is string
+        && topic.size() <= 40
+        && topic in [
+          '',
+          'Mathematics',
+          'Science',
+          'Technology',
+          'Gaming',
+          'Creativity',
+          'Sports',
+          'Student Life',
+          'Business',
+          'Other'
+        ];
+    }
+
+    function isValidPostType(postType) {
+      return postType is string && postType in ['general', 'question', 'study', 'poll', 'resource'];
+    }
+
+    function isValidComposerPostType(postType) {
+      return postType is string && postType in ['general', 'question', 'poll', 'resource'];
+    }
+
+    function isValidPollDuration(pollDuration) {
+      return pollDuration is string && pollDuration in ['none', '1h', '6h', '24h', '72h', '168h'];
+    }
+
+    function isValidHttpsUrl(url) {
+      return url is string
+        && url.size() >= 11
+        && url.size() <= 500
+        && url.matches('^https://[^ \\t\\n\\r]+$');
+    }
+
+    function isValidExternalLink(link) {
+      return link == null
+        || (
+          link is map
+          && link.keys().hasAll(['url', 'domain', 'title', 'description', 'kind'])
+          && link.keys().hasOnly(['url', 'domain', 'title', 'description', 'kind', 'thumbnailUrl'])
+          && isValidHttpsUrl(link.url)
+          && link.domain is string
+          && link.domain.size() >= 1
+          && link.domain.size() <= 120
+          && link.title is string
+          && link.title.size() >= 1
+          && link.title.size() <= 140
+          && link.description is string
+          && link.description.size() <= 260
+          && link.kind is string
+          && link.kind in ['youtube', 'article', 'website']
+          && (!('thumbnailUrl' in link) || isValidHttpsUrl(link.thumbnailUrl))
+        );
+    }
+
+    function isValidTagAt(tags, idx) {
+      return idx >= tags.size()
+        || (tags[idx] is string && tags[idx].size() >= 1 && tags[idx].size() <= 24);
+    }
+
+    function isValidTagsList(tags) {
+      return tags is list
+        && tags.size() <= 6
+        && isValidTagAt(tags, 0)
+        && isValidTagAt(tags, 1)
+        && isValidTagAt(tags, 2)
+        && isValidTagAt(tags, 3)
+        && isValidTagAt(tags, 4)
+        && isValidTagAt(tags, 5);
+    }
+
+    function isValidPollOptionAt(opts, idx) {
+      return idx >= opts.size()
+        || (
+          opts[idx] is map
+          && opts[idx].keys().hasAll(['id', 'text', 'votes'])
+          && opts[idx].keys().hasOnly(['id', 'text', 'votes'])
+          && opts[idx].id is string
+          && opts[idx].id.size() >= 1
+          && opts[idx].id.size() <= 32
+          && opts[idx].text is string
+          && opts[idx].text.size() >= 1
+          && opts[idx].text.size() <= 100
+          && opts[idx].votes is int
+          && opts[idx].votes >= 0
+        );
+    }
+
+    function isZeroedPollOptionAt(opts, idx) {
+      return idx >= opts.size() || opts[idx].votes == 0;
+    }
+
+    function isValidPoll(poll) {
+      return poll == null
+        || (
+          poll is map
+          && poll.keys().hasAll(['question', 'options', 'allowMultiple', 'totalVoters', 'closesAt'])
+          && poll.keys().hasOnly(['question', 'options', 'allowMultiple', 'totalVoters', 'closesAt'])
+          && poll.question is string
+          && poll.question.size() >= 3
+          && poll.question.size() <= 200
+          && poll.options is list
+          && poll.options.size() >= 2
+          && poll.options.size() <= 6
+          && isValidPollOptionAt(poll.options, 0)
+          && isValidPollOptionAt(poll.options, 1)
+          && isValidPollOptionAt(poll.options, 2)
+          && isValidPollOptionAt(poll.options, 3)
+          && isValidPollOptionAt(poll.options, 4)
+          && isValidPollOptionAt(poll.options, 5)
+          && poll.allowMultiple is bool
+          && poll.totalVoters is int
+          && poll.totalVoters >= 0
+          && (poll.closesAt == null || poll.closesAt is timestamp)
+        );
+    }
+
+    function isZeroedPoll(poll) {
+      return poll == null
+        || (
+          poll.totalVoters == 0
+          && isZeroedPollOptionAt(poll.options, 0)
+          && isZeroedPollOptionAt(poll.options, 1)
+          && isZeroedPollOptionAt(poll.options, 2)
+          && isZeroedPollOptionAt(poll.options, 3)
+          && isZeroedPollOptionAt(poll.options, 4)
+          && isZeroedPollOptionAt(poll.options, 5)
+        );
+    }
+
+    function isValidOptionVoteDelta(oldOpts, newOpts, idx, chosenIds) {
+      return idx >= oldOpts.size()
+        || (
+          newOpts[idx].id == oldOpts[idx].id
+          && newOpts[idx].text == oldOpts[idx].text
+          && newOpts[idx].votes == oldOpts[idx].votes + (oldOpts[idx].id in chosenIds ? 1 : 0)
+        );
+    }
+
+    function optionVoteDelta(oldOpts, newOpts, idx) {
+      return idx < oldOpts.size() ? (newOpts[idx].votes - oldOpts[idx].votes) : 0;
+    }
+
+    function isValidPollVoteUpdate(postId) {
+      let oldPoll = existing().poll;
+      let newPoll = incoming().poll;
+      let chosenIds = getAfter(/databases/$(database)/documents/posts/$(postId)/pollVotes/$(request.auth.uid)).data.optionIds;
+      return incoming().diff(existing()).affectedKeys().hasOnly(['poll'])
+        && oldPoll != null
+        && newPoll != null
+        && (oldPoll.closesAt == null || request.time < oldPoll.closesAt)
+        && !exists(/databases/$(database)/documents/posts/$(postId)/pollVotes/$(request.auth.uid))
+        && existsAfter(/databases/$(database)/documents/posts/$(postId)/pollVotes/$(request.auth.uid))
+        && newPoll.question == oldPoll.question
+        && newPoll.allowMultiple == oldPoll.allowMultiple
+        && newPoll.closesAt == oldPoll.closesAt
+        && newPoll.options.size() == oldPoll.options.size()
+        && newPoll.totalVoters == oldPoll.totalVoters + 1
+        && chosenIds is list
+        && chosenIds.size() >= 1
+        && chosenIds.size() <= oldPoll.options.size()
+        && (oldPoll.allowMultiple || chosenIds.size() == 1)
+        && isValidOptionVoteDelta(oldPoll.options, newPoll.options, 0, chosenIds)
+        && isValidOptionVoteDelta(oldPoll.options, newPoll.options, 1, chosenIds)
+        && isValidOptionVoteDelta(oldPoll.options, newPoll.options, 2, chosenIds)
+        && isValidOptionVoteDelta(oldPoll.options, newPoll.options, 3, chosenIds)
+        && isValidOptionVoteDelta(oldPoll.options, newPoll.options, 4, chosenIds)
+        && isValidOptionVoteDelta(oldPoll.options, newPoll.options, 5, chosenIds)
+        && (
+          optionVoteDelta(oldPoll.options, newPoll.options, 0)
+          + optionVoteDelta(oldPoll.options, newPoll.options, 1)
+          + optionVoteDelta(oldPoll.options, newPoll.options, 2)
+          + optionVoteDelta(oldPoll.options, newPoll.options, 3)
+          + optionVoteDelta(oldPoll.options, newPoll.options, 4)
+          + optionVoteDelta(oldPoll.options, newPoll.options, 5)
+        ) == chosenIds.size();
+    }
+
+    function isValidDraftOptionAt(opts, idx) {
+      return idx >= opts.size()
+        || (opts[idx] is string && opts[idx].size() <= 100);
+    }
+
+    function isValidReportReason(reason) {
+      return reason is string && reason in [
+        'harassment',
+        'spam',
+        'inappropriate',
+        'misinformation',
+        'self_harm',
+        'other'
+      ];
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validation Blueprints
+    // -------------------------------------------------------------------------
+    function isValidProfileFrame(frameId) {
+      return frameId is string && frameId in ['none', 'classic', 'double', 'halo', 'dashed', 'badge'];
+    }
+
+    function isValidBioStyle(styleId) {
+      return styleId is string && styleId in ['clean', 'editorial', 'quote', 'mono'];
+    }
+
+    function isValidImageTransform(tf) {
+      return tf is map
+        && tf.keys().hasAll(['x', 'y', 'zoom', 'rotate', 'flipX', 'flipY'])
+        && tf.keys().hasOnly(['x', 'y', 'zoom', 'rotate', 'flipX', 'flipY'])
+        && (tf.x is int || tf.x is float)
+        && tf.x >= -50
+        && tf.x <= 50
+        && (tf.y is int || tf.y is float)
+        && tf.y >= -50
+        && tf.y <= 50
+        && (tf.zoom is int || tf.zoom is float)
+        && tf.zoom >= 1
+        && tf.zoom <= 3
+        && tf.rotate is int
+        && tf.rotate in [0, 90, 180, 270]
+        && tf.flipX is bool
+        && tf.flipY is bool;
+    }
+
+    function isBlockedBy(ownerUid, actorUid) {
+      return exists(/databases/$(database)/documents/users/$(ownerUid)/blockedUsers/$(actorUid));
+    }
+
+    function isValidFollowEdge(data, edgeUid) {
+      return data.keys().hasAll([
+          'uid',
+          'username',
+          'displayName',
+          'avatarColor',
+          'avatarPreset',
+          'avatarUrl',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'username',
+          'displayName',
+          'avatarColor',
+          'avatarPreset',
+          'avatarUrl',
+          'createdAt'
+        ])
+        && data.uid == edgeUid
+        && data.username is string
+        && data.username.size() >= 3
+        && data.username.size() <= 20
+        && data.displayName is string
+        && data.displayName.size() <= 40
+        && isValidAvatarColor(data.avatarColor)
+        && isValidAvatarPreset(data.avatarPreset)
+        && data.avatarUrl is string
+        && (data.avatarUrl == '' || isValidHttpsUrl(data.avatarUrl))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidBlockedUser(data, ownerUid, blockedId) {
+      return data.keys().hasAll(['uid', 'blockedUid', 'blockedUsername', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'blockedUid', 'blockedUsername', 'createdAt'])
+        && data.uid == ownerUid
+        && data.uid == request.auth.uid
+        && data.blockedUid == blockedId
+        && data.blockedUid != ownerUid
+        && data.blockedUsername is string
+        && data.blockedUsername.size() >= 1
+        && data.blockedUsername.size() <= 20
+        && data.createdAt is timestamp;
+    }
+
+    function isValidStudentProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'username',
+          'usernameLower',
+          'avatarColor',
+          'avatarPreset',
+          'bio',
+          'interests',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'username',
+          'usernameLower',
+          'displayName',
+          'avatarColor',
+          'avatarPreset',
+          'avatarUrl',
+          'avatarTransform',
+          'bannerUrl',
+          'bannerTransform',
+          'accentColor',
+          'avatarFrame',
+          'bioStyle',
+          'featuredAchievementId',
+          'pinnedPostId',
+          'bio',
+          'interests',
+          'profileVisibility',
+          'showInterests',
+          'publicGradeLevel',
+          'joinedCommunityIds',
+          'followerCount',
+          'followingCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid == userId
+        && data.username is string
+        && data.username.size() >= 3
+        && data.username.size() <= 20
+        && data.username.matches('^[a-zA-Z0-9_]{3,20}$')
+        && data.usernameLower is string
+        && data.usernameLower.size() >= 3
+        && data.usernameLower.size() <= 20
+        && data.usernameLower.matches('^[a-z0-9_]{3,20}$')
+        && data.username.lower() == data.usernameLower
+        && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 40))
+        && isValidAvatarColor(data.avatarColor)
+        && isValidAvatarPreset(data.avatarPreset)
+        && (!('avatarUrl' in data) || (data.avatarUrl is string && (data.avatarUrl == '' || isValidHttpsUrl(data.avatarUrl))))
+        && (!('avatarTransform' in data) || isValidImageTransform(data.avatarTransform))
+        && (!('bannerUrl' in data) || (data.bannerUrl is string && (data.bannerUrl == '' || isValidHttpsUrl(data.bannerUrl))))
+        && (!('bannerTransform' in data) || isValidImageTransform(data.bannerTransform))
+        && (!('accentColor' in data) || isValidAvatarColor(data.accentColor))
+        && (!('avatarFrame' in data) || isValidProfileFrame(data.avatarFrame))
+        && (!('bioStyle' in data) || isValidBioStyle(data.bioStyle))
+        && (!('featuredAchievementId' in data) || (data.featuredAchievementId is string && data.featuredAchievementId.size() <= 40))
+        && (!('pinnedPostId' in data) || (data.pinnedPostId is string && data.pinnedPostId.size() <= 128))
+        && data.bio is string
+        && data.bio.size() <= 160
+        && isValidInterestsList(data.interests)
+        && (!('profileVisibility' in data) || (data.profileVisibility is string && data.profileVisibility in ['students', 'private']))
+        && (!('showInterests' in data) || data.showInterests is bool)
+        && (!('publicGradeLevel' in data) || (data.publicGradeLevel is string && data.publicGradeLevel.size() <= 60))
+        && (!('joinedCommunityIds' in data) || (data.joinedCommunityIds is list && data.joinedCommunityIds.size() <= 20))
+        && (!('followerCount' in data) || (data.followerCount is int && data.followerCount >= 0))
+        && (!('followingCount' in data) || (data.followingCount is int && data.followingCount >= 0))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateAccount(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'onboardingCompleted',
+          'educationLevel',
+          'profileVisibility',
+          'showInterestsOnProfile',
+          'showEducationOnProfile',
+          'allowStudyGroupInvites',
+          'termsAccepted',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'onboardingCompleted',
+          'educationLevel',
+          'profileVisibility',
+          'showInterestsOnProfile',
+          'showEducationOnProfile',
+          'allowStudyGroupInvites',
+          'termsAccepted',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.onboardingCompleted is bool
+        && data.educationLevel is string
+        && data.educationLevel.size() <= 60
+        && data.profileVisibility is string
+        && data.profileVisibility in ['students', 'private']
+        && data.showInterestsOnProfile is bool
+        && data.showEducationOnProfile is bool
+        && data.allowStudyGroupInvites is bool
+        && data.termsAccepted is bool
+        && data.termsAccepted == true
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUsernameReservation(data, usernameLower) {
+      return data.keys().hasAll(['uid', 'username', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'username', 'createdAt'])
+        && data.uid is string
+        && data.uid == request.auth.uid
+        && data.username is string
+        && data.username.size() >= 3
+        && data.username.size() <= 20
+        && data.username.matches('^[a-zA-Z0-9_]{3,20}$')
+        && data.username.lower() == usernameLower
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPostShape(data) {
+      return data.keys().hasAll([
+          'authorId',
+          'authorUsername',
+          'authorAvatarColor',
+          'authorAvatarPreset',
+          'type',
+          'topic',
+          'content',
+          'reactionCount',
+          'commentCount',
+          'acceptedCommentId',
+          'isEdited',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'authorId',
+          'authorUsername',
+          'authorAvatarColor',
+          'authorAvatarPreset',
+          'type',
+          'topic',
+          'title',
+          'content',
+          'formattedContent',
+          'tags',
+          'whatITried',
+          'externalLink',
+          'imageUrl',
+          'poll',
+          'reactionCount',
+          'commentCount',
+          'acceptedCommentId',
+          'isEdited',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.authorId)
+        && data.authorUsername is string
+        && data.authorUsername.size() >= 3
+        && data.authorUsername.size() <= 20
+        && data.authorUsername.matches('^[a-zA-Z0-9_]{3,20}$')
+        && isValidAvatarColor(data.authorAvatarColor)
+        && isValidAvatarPreset(data.authorAvatarPreset)
+        && isValidPostType(data.type)
+        && isValidTopic(data.topic)
+        && (!('title' in data) || (data.title is string && data.title.size() <= 160))
+        && data.content is string
+        && data.content.size() >= 1
+        && data.content.size() <= 3000
+        && (!('formattedContent' in data) || (data.formattedContent is string && data.formattedContent.size() <= 4500))
+        && (!('tags' in data) || isValidTagsList(data.tags))
+        && (!('whatITried' in data) || (data.whatITried is string && data.whatITried.size() <= 1000))
+        && (!('externalLink' in data) || isValidExternalLink(data.externalLink))
+        && (!('imageUrl' in data) || (data.imageUrl is string && (data.imageUrl == '' || isValidHttpsUrl(data.imageUrl))))
+        && (!('poll' in data) || isValidPoll(data.poll))
+        && data.reactionCount is int
+        && data.reactionCount >= 0
+        && data.commentCount is int
+        && data.commentCount >= 0
+        && data.acceptedCommentId is string
+        && data.acceptedCommentId.size() <= 128
+        && data.isEdited is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPollVote(data, userId) {
+      return data.keys().hasAll(['uid', 'optionIds', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'optionIds', 'createdAt'])
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.optionIds is list
+        && data.optionIds.size() >= 1
+        && data.optionIds.size() <= 6
+        && data.createdAt is timestamp;
+    }
+
+    function isValidDraft(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'type',
+          'topic',
+          'title',
+          'formattedContent',
+          'tags',
+          'whatITried',
+          'externalLink',
+          'imageUrl',
+          'includePoll',
+          'pollQuestion',
+          'pollOptions',
+          'pollAllowMultiple',
+          'pollDuration',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'type',
+          'topic',
+          'title',
+          'formattedContent',
+          'tags',
+          'whatITried',
+          'externalLink',
+          'imageUrl',
+          'includePoll',
+          'pollQuestion',
+          'pollOptions',
+          'pollAllowMultiple',
+          'pollDuration',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && isValidComposerPostType(data.type)
+        && isValidTopic(data.topic)
+        && data.title is string
+        && data.title.size() <= 160
+        && data.formattedContent is string
+        && data.formattedContent.size() <= 4500
+        && isValidTagsList(data.tags)
+        && data.whatITried is string
+        && data.whatITried.size() <= 1000
+        && isValidExternalLink(data.externalLink)
+        && data.imageUrl is string
+        && (data.imageUrl == '' || isValidHttpsUrl(data.imageUrl))
+        && data.includePoll is bool
+        && data.pollQuestion is string
+        && data.pollQuestion.size() <= 200
+        && data.pollOptions is list
+        && data.pollOptions.size() >= 2
+        && data.pollOptions.size() <= 6
+        && isValidDraftOptionAt(data.pollOptions, 0)
+        && isValidDraftOptionAt(data.pollOptions, 1)
+        && isValidDraftOptionAt(data.pollOptions, 2)
+        && isValidDraftOptionAt(data.pollOptions, 3)
+        && isValidDraftOptionAt(data.pollOptions, 4)
+        && isValidDraftOptionAt(data.pollOptions, 5)
+        && data.pollAllowMultiple is bool
+        && isValidPollDuration(data.pollDuration)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCommentShape(data, postId) {
+      return data.keys().hasAll([
+          'postId',
+          'authorId',
+          'authorUsername',
+          'authorAvatarColor',
+          'authorAvatarPreset',
+          'content',
+          'isEdited',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'postId',
+          'authorId',
+          'authorUsername',
+          'authorAvatarColor',
+          'authorAvatarPreset',
+          'content',
+          'isEdited',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.postId == postId
+        && isValidId(data.authorId)
+        && data.authorUsername is string
+        && data.authorUsername.size() >= 3
+        && data.authorUsername.size() <= 20
+        && data.authorUsername.matches('^[a-zA-Z0-9_]{3,20}$')
+        && isValidAvatarColor(data.authorAvatarColor)
+        && isValidAvatarPreset(data.authorAvatarPreset)
+        && data.content is string
+        && data.content.size() >= 1
+        && data.content.size() <= 1000
+        && data.isEdited is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReaction(data, userId) {
+      return data.keys().hasAll(['uid', 'type', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'type', 'createdAt'])
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.type == 'helpful'
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSavedPost(data, userId, postId) {
+      return data.keys().hasAll(['uid', 'postId', 'savedAt'])
+        && data.keys().hasOnly(['uid', 'postId', 'savedAt'])
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.postId == postId
+        && data.savedAt is timestamp;
+    }
+
+    function isValidReport(data, reportId) {
+      return data.keys().hasAll([
+          'reporterId',
+          'targetType',
+          'targetId',
+          'postId',
+          'reason',
+          'details',
+          'status',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'reporterId',
+          'targetType',
+          'targetId',
+          'postId',
+          'reason',
+          'details',
+          'status',
+          'createdAt'
+        ])
+        && data.reporterId == request.auth.uid
+        && data.targetType in ['post', 'comment', 'user']
+        && isValidId(data.targetId)
+        && isValidId(data.postId)
+        && reportId == (data.targetType + '_' + data.targetId + '_' + request.auth.uid)
+        && isValidReportReason(data.reason)
+        && data.details is string
+        && data.details.size() <= 500
+        && data.status == 'submitted'
+        && data.createdAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // /profiles/{userId} — Safe Student Profiles (zero email/phone/school PII)
+    // -------------------------------------------------------------------------
+    match /profiles/{userId} {
+      allow get: if isValidId(userId)
+        && (
+          isOwner(userId)
+          || (
+            isVerifiedUser()
+            && existing().get('profileVisibility', 'students') == 'students'
+            && !isBlockedBy(userId, request.auth.uid)
+          )
+        );
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidStudentProfile(incoming(), userId)
+        && incoming().get('followerCount', 0) == 0
+        && incoming().get('followingCount', 0) == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && getAfter(/databases/$(database)/documents/usernames/$(incoming().usernameLower)).data.uid == request.auth.uid;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidStudentProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && (
+          // Action 1a: Owner updates profile, media, cosmetics, pinned post, or communities (same username)
+          (
+            isOwner(userId)
+            && incoming().updatedAt == request.time
+            && incoming().username == existing().username
+            && incoming().usernameLower == existing().usernameLower
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName',
+              'avatarColor',
+              'avatarPreset',
+              'avatarUrl',
+              'avatarTransform',
+              'bannerUrl',
+              'bannerTransform',
+              'accentColor',
+              'avatarFrame',
+              'bioStyle',
+              'featuredAchievementId',
+              'pinnedPostId',
+              'bio',
+              'interests',
+              'profileVisibility',
+              'showInterests',
+              'publicGradeLevel',
+              'joinedCommunityIds',
+              'updatedAt'
+            ])
+          )
+          ||
+          // Action 1b: Owner updates profile including a unique username change
+          (
+            isOwner(userId)
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'username',
+              'usernameLower',
+              'displayName',
+              'avatarColor',
+              'avatarPreset',
+              'avatarUrl',
+              'avatarTransform',
+              'bannerUrl',
+              'bannerTransform',
+              'accentColor',
+              'avatarFrame',
+              'bioStyle',
+              'featuredAchievementId',
+              'pinnedPostId',
+              'bio',
+              'interests',
+              'profileVisibility',
+              'showInterests',
+              'publicGradeLevel',
+              'joinedCommunityIds',
+              'updatedAt'
+            ])
+            && getAfter(/databases/$(database)/documents/usernames/$(incoming().usernameLower)).data.uid == request.auth.uid
+          )
+          ||
+          // Action 2: Atomic +1 followerCount paired with creating /followers/{actorUid}
+          (
+            request.auth.uid != userId
+            && !isBlockedBy(userId, request.auth.uid)
+            && existing().get('profileVisibility', 'students') == 'students'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['followerCount'])
+            && incoming().followerCount == existing().get('followerCount', 0) + 1
+            && !exists(/databases/$(database)/documents/profiles/$(userId)/followers/$(request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/profiles/$(userId)/followers/$(request.auth.uid))
+          )
+          ||
+          // Action 3: Atomic -1 followerCount paired with deleting /followers/{actorUid}
+          (
+            request.auth.uid != userId
+            && incoming().diff(existing()).affectedKeys().hasOnly(['followerCount'])
+            && existing().get('followerCount', 0) > 0
+            && incoming().followerCount == existing().get('followerCount', 0) - 1
+            && exists(/databases/$(database)/documents/profiles/$(userId)/followers/$(request.auth.uid))
+            && !existsAfter(/databases/$(database)/documents/profiles/$(userId)/followers/$(request.auth.uid))
+          )
+          ||
+          // Action 4: Owner's atomic +1 / -1 followingCount delta
+          (
+            isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['followingCount'])
+            && (
+              incoming().followingCount == existing().get('followingCount', 0) + 1
+              || (
+                existing().get('followingCount', 0) > 0
+                && incoming().followingCount == existing().get('followingCount', 0) - 1
+              )
+            )
+          )
+        );
+
+      allow delete: if false;
+
+      // -----------------------------------------------------------------------
+      // /profiles/{userId}/followers/{followerId} — One follow per pair
+      // -----------------------------------------------------------------------
+      match /followers/{followerId} {
+        allow get: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(followerId)
+          && (
+            isOwner(userId)
+            || isOwner(followerId)
+            || (
+              get(/databases/$(database)/documents/profiles/$(userId)).data.get('profileVisibility', 'students') == 'students'
+              && !isBlockedBy(userId, request.auth.uid)
+            )
+          );
+
+        allow list: if isVerifiedUser()
+          && isValidId(userId)
+          && request.query.limit <= 50
+          && (
+            isOwner(userId)
+            || (
+              get(/databases/$(database)/documents/profiles/$(userId)).data.get('profileVisibility', 'students') == 'students'
+              && !isBlockedBy(userId, request.auth.uid)
+            )
+          );
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(followerId)
+          && followerId == request.auth.uid
+          && userId != request.auth.uid
+          && !isBlockedBy(userId, request.auth.uid)
+          && isValidFollowEdge(incoming(), followerId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/profiles/$(userId))
+          && getAfter(/databases/$(database)/documents/profiles/$(userId)).data.followerCount
+              == get(/databases/$(database)/documents/profiles/$(userId)).data.get('followerCount', 0) + 1;
+
+        allow update: if false;
+
+        allow delete: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(followerId)
+          && (followerId == request.auth.uid || isOwner(userId));
+      }
+
+      // -----------------------------------------------------------------------
+      // /profiles/{userId}/following/{targetId} — Accounts user follows
+      // -----------------------------------------------------------------------
+      match /following/{targetId} {
+        allow get: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(targetId)
+          && (
+            isOwner(userId)
+            || (
+              get(/databases/$(database)/documents/profiles/$(userId)).data.get('profileVisibility', 'students') == 'students'
+              && !isBlockedBy(userId, request.auth.uid)
+            )
+          );
+
+        allow list: if isVerifiedUser()
+          && isValidId(userId)
+          && request.query.limit <= 50
+          && (
+            isOwner(userId)
+            || (
+              get(/databases/$(database)/documents/profiles/$(userId)).data.get('profileVisibility', 'students') == 'students'
+              && !isBlockedBy(userId, request.auth.uid)
+            )
+          );
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(targetId)
+          && isOwner(userId)
+          && targetId != userId
+          && !isBlockedBy(targetId, userId)
+          && isValidFollowEdge(incoming(), targetId)
+          && incoming().createdAt == request.time
+          && existsAfter(/databases/$(database)/documents/profiles/$(targetId)/followers/$(userId));
+
+        allow update: if false;
+
+        allow delete: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(targetId)
+          && isOwner(userId);
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // /users/{userId}/private/{docId} — Strictly Owner-Only Private Settings
+    // -------------------------------------------------------------------------
+    match /users/{userId}/private/{docId} {
+      allow get: if isValidId(userId) && docId == 'account' && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && docId == 'account'
+        && isOwner(userId)
+        && isValidPrivateAccount(incoming(), userId)
+        && incoming().onboardingCompleted == true
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && docId == 'account'
+        && isOwner(userId)
+        && isValidPrivateAccount(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().termsAccepted == existing().termsAccepted
+        && incoming().onboardingCompleted == existing().onboardingCompleted
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'educationLevel',
+          'profileVisibility',
+          'showInterestsOnProfile',
+          'showEducationOnProfile',
+          'allowStudyGroupInvites',
+          'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /users/{userId}/savedPosts/{postId} — Strictly Owner-Only Bookmarks
+    // -------------------------------------------------------------------------
+    match /users/{userId}/savedPosts/{postId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && isValidId(postId) && isOwner(userId);
+      allow list: if isVerifiedUser() && isValidId(userId) && isOwner(userId) && request.query.limit <= 50;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidId(postId)
+        && isOwner(userId)
+        && isValidSavedPost(incoming(), userId, postId)
+        && incoming().savedAt == request.time
+        && exists(/databases/$(database)/documents/posts/$(postId));
+
+      allow update: if false;
+
+      allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(postId) && isOwner(userId);
+    }
+
+    // -------------------------------------------------------------------------
+    // /users/{userId}/drafts/{draftId} — Strictly Owner-Only Private Drafts
+    // -------------------------------------------------------------------------
+    match /users/{userId}/drafts/{draftId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && isValidId(draftId) && isOwner(userId);
+      allow list: if isVerifiedUser() && isValidId(userId) && isOwner(userId) && request.query.limit <= 25;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidId(draftId)
+        && isOwner(userId)
+        && isValidDraft(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidId(draftId)
+        && isOwner(userId)
+        && isValidDraft(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(draftId) && isOwner(userId);
+    }
+
+    // -------------------------------------------------------------------------
+    // /users/{userId}/blockedUsers/{blockedId} — Strictly Owner-Only Blocks
+    // -------------------------------------------------------------------------
+    match /users/{userId}/blockedUsers/{blockedId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && isValidId(blockedId) && isOwner(userId);
+      allow list: if isVerifiedUser() && isValidId(userId) && isOwner(userId) && request.query.limit <= 50;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidId(blockedId)
+        && isOwner(userId)
+        && blockedId != userId
+        && isValidBlockedUser(incoming(), userId, blockedId)
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+
+      allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(blockedId) && isOwner(userId);
+    }
+
+    // -------------------------------------------------------------------------
+    // /usernames/{usernameLower} — Unique Username Locks (Transaction-backed)
+    // -------------------------------------------------------------------------
+    match /usernames/{usernameLower} {
+      allow get: if isSignedIn() && isValidUsernameId(usernameLower);
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidUsernameId(usernameLower)
+        && isValidUsernameReservation(incoming(), usernameLower)
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/profiles/$(request.auth.uid));
+
+      allow update: if false;
+
+      allow delete: if isVerifiedUser()
+        && isValidUsernameId(usernameLower)
+        && existing().uid == request.auth.uid;
+    }
+
+    // -------------------------------------------------------------------------
+    // /posts/{postId} — Verified Student Social Feed
+    // -------------------------------------------------------------------------
+    match /posts/{postId} {
+      allow get: if isVerifiedUser() && isValidId(postId);
+      allow list: if isVerifiedUser() && request.query.limit <= 35;
+
+      allow create: if isVerifiedUser()
+        && isValidId(postId)
+        && isValidPostShape(incoming())
+        && incoming().authorId == request.auth.uid
+        && incoming().reactionCount == 0
+        && incoming().commentCount == 0
+        && incoming().acceptedCommentId == ''
+        && incoming().isEdited == false
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (!('poll' in incoming()) || isZeroedPoll(incoming().poll))
+        && (incoming().type != 'poll' || ('poll' in incoming() && incoming().poll != null))
+        && (incoming().type != 'resource' || ('externalLink' in incoming() && incoming().externalLink != null))
+        && exists(/databases/$(database)/documents/profiles/$(request.auth.uid));
+
+      allow update: if isVerifiedUser()
+        && isValidId(postId)
+        && isValidPostShape(incoming())
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && (
+          // Action 1: Author edits post fields (poll, reactionCount, commentCount stay immutable)
+          (
+            existing().authorId == request.auth.uid
+            && incoming().reactionCount == existing().reactionCount
+            && incoming().commentCount == existing().commentCount
+            && incoming().isEdited == true
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'content',
+              'formattedContent',
+              'title',
+              'topic',
+              'type',
+              'tags',
+              'whatITried',
+              'externalLink',
+              'imageUrl',
+              'acceptedCommentId',
+              'isEdited',
+              'updatedAt'
+            ])
+            && (
+              incoming().type == 'question'
+                ? incoming().acceptedCommentId == existing().acceptedCommentId
+                : incoming().acceptedCommentId == ''
+            )
+            && (incoming().type != 'resource' || ('externalLink' in incoming() && incoming().externalLink != null))
+          )
+          ||
+          // Action 2: Question author marks or clears the accepted answer
+          (
+            existing().authorId == request.auth.uid
+            && existing().type == 'question'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['acceptedCommentId', 'updatedAt'])
+            && incoming().updatedAt == request.time
+            && (
+              incoming().acceptedCommentId == ''
+              || (
+                isValidId(incoming().acceptedCommentId)
+                && exists(/databases/$(database)/documents/posts/$(postId)/comments/$(incoming().acceptedCommentId))
+              )
+            )
+          )
+          ||
+          // Action 3: Atomic +1 reaction counter paired with creating /reactions/{uid}
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['reactionCount'])
+            && incoming().reactionCount == existing().reactionCount + 1
+            && !exists(/databases/$(database)/documents/posts/$(postId)/reactions/$(request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/posts/$(postId)/reactions/$(request.auth.uid))
+          )
+          ||
+          // Action 4: Atomic -1 reaction counter paired with deleting /reactions/{uid}
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['reactionCount'])
+            && incoming().reactionCount == existing().reactionCount - 1
+            && exists(/databases/$(database)/documents/posts/$(postId)/reactions/$(request.auth.uid))
+            && !existsAfter(/databases/$(database)/documents/posts/$(postId)/reactions/$(request.auth.uid))
+          )
+          ||
+          // Action 5: Atomic +1 comment counter (strictly delta +1)
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['commentCount'])
+            && incoming().commentCount == existing().commentCount + 1
+          )
+          ||
+          // Action 6: Atomic -1 comment counter (optionally clearing acceptedCommentId if that comment was removed)
+          (
+            existing().commentCount > 0
+            && incoming().commentCount == existing().commentCount - 1
+            && (
+              incoming().diff(existing()).affectedKeys().hasOnly(['commentCount'])
+              || (
+                incoming().diff(existing()).affectedKeys().hasOnly(['commentCount', 'acceptedCommentId'])
+                && incoming().acceptedCommentId == ''
+                && existing().acceptedCommentId != ''
+                && !existsAfter(/databases/$(database)/documents/posts/$(postId)/comments/$(existing().acceptedCommentId))
+              )
+            )
+          )
+          ||
+          // Action 7: Atomic poll vote paired with creating /pollVotes/{uid} (one final vote per user)
+          isValidPollVoteUpdate(postId)
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(postId)
+        && existing().authorId == request.auth.uid;
+
+      // -----------------------------------------------------------------------
+      // /posts/{postId}/pollVotes/{userId} — One final vote per user per poll
+      // -----------------------------------------------------------------------
+      match /pollVotes/{userId} {
+        allow get: if isVerifiedUser() && isValidId(postId) && isValidId(userId) && isOwner(userId);
+        allow list: if false;
+
+        allow create: if isVerifiedUser()
+          && isValidId(postId)
+          && isValidId(userId)
+          && isOwner(userId)
+          && isValidPollVote(incoming(), userId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/posts/$(postId))
+          && get(/databases/$(database)/documents/posts/$(postId)).data.poll != null
+          && getAfter(/databases/$(database)/documents/posts/$(postId)).data.poll.totalVoters
+              == get(/databases/$(database)/documents/posts/$(postId)).data.poll.totalVoters + 1;
+
+        allow update: if false;
+        allow delete: if false;
+      }
+
+      // -----------------------------------------------------------------------
+      // /posts/{postId}/reactions/{userId} — One reaction per user per post
+      // -----------------------------------------------------------------------
+      match /reactions/{userId} {
+        allow get: if isVerifiedUser() && isValidId(postId) && isValidId(userId) && isOwner(userId);
+        allow list: if false;
+
+        allow create: if isVerifiedUser()
+          && isValidId(postId)
+          && isValidId(userId)
+          && isOwner(userId)
+          && isValidReaction(incoming(), userId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/posts/$(postId))
+          && getAfter(/databases/$(database)/documents/posts/$(postId)).data.reactionCount
+              == get(/databases/$(database)/documents/posts/$(postId)).data.reactionCount + 1;
+
+        allow update: if false;
+
+        allow delete: if isVerifiedUser()
+          && isValidId(postId)
+          && isValidId(userId)
+          && isOwner(userId)
+          && exists(/databases/$(database)/documents/posts/$(postId))
+          && getAfter(/databases/$(database)/documents/posts/$(postId)).data.reactionCount
+              == get(/databases/$(database)/documents/posts/$(postId)).data.reactionCount - 1;
+      }
+
+      // -----------------------------------------------------------------------
+      // /posts/{postId}/comments/{commentId} — Chronological post comments
+      // -----------------------------------------------------------------------
+      match /comments/{commentId} {
+        allow get: if isVerifiedUser() && isValidId(postId) && isValidId(commentId);
+        allow list: if isVerifiedUser() && isValidId(postId) && request.query.limit <= 60;
+
+        allow create: if isVerifiedUser()
+          && isValidId(postId)
+          && isValidId(commentId)
+          && isValidCommentShape(incoming(), postId)
+          && incoming().authorId == request.auth.uid
+          && incoming().isEdited == false
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/posts/$(postId))
+          && getAfter(/databases/$(database)/documents/posts/$(postId)).data.commentCount
+              == get(/databases/$(database)/documents/posts/$(postId)).data.commentCount + 1;
+
+        allow update: if isVerifiedUser()
+          && isValidId(postId)
+          && isValidId(commentId)
+          && isValidCommentShape(incoming(), postId)
+          && existing().authorId == request.auth.uid
+          && incoming().authorId == existing().authorId
+          && incoming().postId == existing().postId
+          && incoming().createdAt == existing().createdAt
+          && incoming().isEdited == true
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'content',
+            'isEdited',
+            'updatedAt'
+          ]);
+
+        allow delete: if isVerifiedUser()
+          && isValidId(postId)
+          && isValidId(commentId)
+          && existing().authorId == request.auth.uid
+          && exists(/databases/$(database)/documents/posts/$(postId))
+          && getAfter(/databases/$(database)/documents/posts/$(postId)).data.commentCount
+              == get(/databases/$(database)/documents/posts/$(postId)).data.commentCount - 1;
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // /reports/{reportId} — Write-only private safety reports (no user reads)
+    // Deterministic ID (targetType_targetId_uid) blocks duplicate reports.
+    // -------------------------------------------------------------------------
+    match /reports/{reportId} {
+      allow get: if false;
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidReportId(reportId)
+        && isValidReport(incoming(), reportId)
+        && incoming().createdAt == request.time
+        && (
+          (
+            incoming().targetType == 'post'
+            && incoming().targetId == incoming().postId
+            && exists(/databases/$(database)/documents/posts/$(incoming().postId))
+          )
+          ||
+          (
+            incoming().targetType == 'comment'
+            && exists(/databases/$(database)/documents/posts/$(incoming().postId)/comments/$(incoming().targetId))
+          )
+          ||
+          (
+            incoming().targetType == 'user'
+            && incoming().targetId == incoming().postId
+            && incoming().targetId != request.auth.uid
+            && exists(/databases/$(database)/documents/profiles/$(incoming().targetId))
+          )
+        );
+
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection group query rule for student Answers tab (bounded reads)
+    // -------------------------------------------------------------------------
+    match /{path=**}/comments/{commentId} {
+      allow list: if isVerifiedUser() && request.query.limit <= 30;
+    }
+
+    // -------------------------------------------------------------------------
+    // Server-Only Moderation & Security Collections (Explicit Client Deny-All)
+    // Roles, immutable audit logs, sanctions, and WebAuthn credentials are
+    // strictly managed by the trusted backend API and never writable by clients.
+    // -------------------------------------------------------------------------
+    match /moderatorRoles/{docId} {
+      allow read, write: if false;
+    }
+
+    match /modAuditLogs/{logId} {
+      allow read, write: if false;
+    }
+
+    match /accountSanctions/{sanctionId} {
+      allow read, write: if false;
+    }
+
+    match /passkeys/{credId} {
+      allow read, write: if false;
+    }
+  }
+}

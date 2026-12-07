@@ -1,0 +1,261 @@
+{
+  "entities": {
+    "StudentProfile": {
+      "title": "StudentProfile",
+      "description": "Safe student profile containing zero private contact information, email, school name, or location.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the profile owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "username": {
+          "type": "string",
+          "description": "Unique student handle with preserved casing.",
+          "minLength": 3,
+          "maxLength": 20,
+          "pattern": "^[a-zA-Z0-9_]{3,20}$"
+        },
+        "usernameLower": {
+          "type": "string",
+          "description": "Lowercase normalized unique handle matching the /usernames reservation ID.",
+          "minLength": 3,
+          "maxLength": 20,
+          "pattern": "^[a-z0-9_]{3,20}$"
+        },
+        "avatarColor": {
+          "type": "string",
+          "description": "Selected avatar background color token.",
+          "enum": ["cobalt", "indigo", "sky", "emerald", "amber", "rose", "slate", "violet"]
+        },
+        "avatarPreset": {
+          "type": "string",
+          "description": "Selected avatar visual preset.",
+          "enum": ["initials", "compass", "book", "code", "atom", "gamepad", "palette", "star"]
+        },
+        "bio": {
+          "type": "string",
+          "description": "Optional short student bio.",
+          "minLength": 0,
+          "maxLength": 160
+        },
+        "interests": {
+          "type": "array",
+          "description": "Selected student interest categories (1 to 9 items)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "username",
+        "usernameLower",
+        "avatarColor",
+        "avatarPreset",
+        "bio",
+        "interests",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PrivateAccountSettings": {
+      "title": "PrivateAccountSettings",
+      "description": "Strictly owner-only onboarding status, optional grade/year, and privacy preferences.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "onboardingCompleted": { "type": "boolean" },
+        "educationLevel": { "type": "string", "minLength": 0, "maxLength": 60 },
+        "profileVisibility": { "type": "string", "enum": ["students", "private"] },
+        "showInterestsOnProfile": { "type": "boolean" },
+        "showEducationOnProfile": { "type": "boolean" },
+        "allowStudyGroupInvites": { "type": "boolean" },
+        "termsAccepted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "onboardingCompleted",
+        "educationLevel",
+        "profileVisibility",
+        "showInterestsOnProfile",
+        "showEducationOnProfile",
+        "allowStudyGroupInvites",
+        "termsAccepted",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UsernameReservation": {
+      "title": "UsernameReservation",
+      "description": "Unique lowercase username lock preventing duplicate student handles via Firestore transactions.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 20, "pattern": "^[a-zA-Z0-9_]{3,20}$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "createdAt"]
+    },
+    "Post": {
+      "title": "Post",
+      "description": "Text-only student feed post storing public-safe author display metadata (no email or PII).",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorUsername": { "type": "string", "minLength": 3, "maxLength": 20, "pattern": "^[a-zA-Z0-9_]{3,20}$" },
+        "authorAvatarColor": { "type": "string", "enum": ["cobalt", "indigo", "sky", "emerald", "amber", "rose", "slate", "violet"] },
+        "authorAvatarPreset": { "type": "string", "enum": ["initials", "compass", "book", "code", "atom", "gamepad", "palette", "star"] },
+        "type": { "type": "string", "enum": ["general", "question", "study"] },
+        "topic": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "reactionCount": { "type": "integer" },
+        "commentCount": { "type": "integer" },
+        "acceptedCommentId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "isEdited": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "authorId",
+        "authorUsername",
+        "authorAvatarColor",
+        "authorAvatarPreset",
+        "type",
+        "topic",
+        "content",
+        "reactionCount",
+        "commentCount",
+        "acceptedCommentId",
+        "isEdited",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Comment": {
+      "title": "Comment",
+      "description": "Chronological reply on a student feed post.",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorUsername": { "type": "string", "minLength": 3, "maxLength": 20, "pattern": "^[a-zA-Z0-9_]{3,20}$" },
+        "authorAvatarColor": { "type": "string", "enum": ["cobalt", "indigo", "sky", "emerald", "amber", "rose", "slate", "violet"] },
+        "authorAvatarPreset": { "type": "string", "enum": ["initials", "compass", "book", "code", "atom", "gamepad", "palette", "star"] },
+        "content": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "isEdited": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "postId",
+        "authorId",
+        "authorUsername",
+        "authorAvatarColor",
+        "authorAvatarPreset",
+        "content",
+        "isEdited",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Reaction": {
+      "title": "Reaction",
+      "description": "One-per-user reaction record keyed by the reacting user's UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["helpful"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "type", "createdAt"]
+    },
+    "SavedPost": {
+      "title": "SavedPost",
+      "description": "Private bookmark saved inside a student's user subcollection.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "postId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "savedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "postId", "savedAt"]
+    },
+    "Report": {
+      "title": "Report",
+      "description": "Write-only private content report keyed deterministically to prevent duplicate reports per user.",
+      "type": "object",
+      "properties": {
+        "reporterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetType": { "type": "string", "enum": ["post", "comment"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "postId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reason": { "type": "string", "enum": ["harassment", "spam", "inappropriate", "misinformation", "self_harm", "other"] },
+        "details": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "status": { "type": "string", "enum": ["submitted"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "reporterId",
+        "targetType",
+        "targetId",
+        "postId",
+        "reason",
+        "details",
+        "status",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/profiles/{userId}": {
+      "schema": { "$ref": "#/entities/StudentProfile" },
+      "description": "Public-safe student profile documents isolated from private account preferences and email addresses."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/PrivateAccountSettings" },
+      "description": "Strictly owner-only private account settings and onboarding completion state (docId is 'account')."
+    },
+    "/users/{userId}/savedPosts/{postId}": {
+      "schema": { "$ref": "#/entities/SavedPost" },
+      "description": "Strictly owner-only saved post bookmarks."
+    },
+    "/usernames/{usernameLower}": {
+      "schema": { "$ref": "#/entities/UsernameReservation" },
+      "description": "Case-insensitive username uniqueness lock documents written inside Firestore transactions."
+    },
+    "/posts/{postId}": {
+      "schema": { "$ref": "#/entities/Post" },
+      "description": "Verified student social feed posts (general discussions, questions, and study-related discussions)."
+    },
+    "/posts/{postId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/Comment" },
+      "description": "Chronological comments on a feed post."
+    },
+    "/posts/{postId}/reactions/{userId}": {
+      "schema": { "$ref": "#/entities/Reaction" },
+      "description": "Single reaction record per student per post (docId == userId)."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/Report" },
+      "description": "Write-only private safety reports (docId == targetType_targetId_reporterId)."
+    }
+  }
+}

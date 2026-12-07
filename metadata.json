@@ -1,0 +1,8 @@
+{
+  "name": "Vynlo",
+  "description": "A student-focused social platform for discussions, peer Q&A, interest-based communities, and temporary study groups.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
