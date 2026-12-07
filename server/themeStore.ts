@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { resolveDataDir } from './dataDir.ts';
 import {
   ALL_APP_THEME_IDS,
   DEFAULT_THEME_VISIBILITY,
@@ -52,7 +53,7 @@ type PersistedThemeState = {
   cosmetics: Record<string, StoredUserCosmetics>;
 };
 
-const DATA_DIR = path.resolve(process.cwd(), '.vynlo-data');
+const DATA_DIR = resolveDataDir('.vynlo-data');
 const STATE_FILE = path.join(DATA_DIR, 'themes-state.json');
 
 function createDefaultState(): PersistedThemeState {

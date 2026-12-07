@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { resolveDataDir } from './dataDir.ts';
 import {
   MAX_ROOM_CAPACITY,
   MAX_STUDY_DURATION_MINUTES,
@@ -80,7 +81,7 @@ type PersistedStudyState = {
   rooms: StoredStudyRoom[];
 };
 
-const DATA_DIR = path.resolve(process.cwd(), '.vynlo-study-data');
+const DATA_DIR = resolveDataDir('.vynlo-study-data');
 const STORE_PATH = path.resolve(DATA_DIR, 'rooms.json');
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const MAX_STORED_ROOMS = 150;

@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { resolveDataDir } from './dataDir.ts';
 import { isValidAppThemeId, type AppThemeId } from '../src/lib/appThemes.ts';
 import { ALLOWED_ACHIEVEMENT_IDS } from '../src/lib/profileCosmetics.ts';
 import {
@@ -25,7 +26,7 @@ type PersistedShowcaseState = {
   showcases: Record<string, UserShowcaseRecord>;
 };
 
-const DATA_DIR = path.resolve(process.cwd(), '.vynlo-data');
+const DATA_DIR = resolveDataDir('.vynlo-data');
 const STATE_FILE = path.join(DATA_DIR, 'showcases-state.json');
 
 const VALID_ACHIEVEMENT_SET = new Set<string>(ALLOWED_ACHIEVEMENT_IDS as string[]);

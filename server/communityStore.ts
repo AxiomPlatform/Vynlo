@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { resolveDataDir } from './dataDir.ts';
 import {
   COMMUNITY_CATEGORY_MAP,
   COMMUNITY_LIMITS,
@@ -140,7 +141,7 @@ type PersistedCommunitiesState = {
   warnings: Record<string, CommunityWarningRecord[]>; // communityId -> warnings
 };
 
-const DATA_DIR = path.resolve(process.cwd(), '.vynlo-data');
+const DATA_DIR = resolveDataDir('.vynlo-data');
 const STATE_FILE = path.join(DATA_DIR, 'communities-state.json');
 
 const VALID_COLORS = new Set<string>(AVATAR_COLORS.map((c) => c.id));

@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
+import { resolveDataDir } from './dataDir.ts';
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
   formatGroupedActorsText,
@@ -49,7 +50,7 @@ export type NotificationStreamEvent =
   | { kind: 'unread_count'; unreadCount: number }
   | { kind: 'notification'; notification: NotificationRecord; unreadCount: number };
 
-const DATA_DIR = path.resolve(process.cwd(), '.vynlo-data');
+const DATA_DIR = resolveDataDir('.vynlo-data');
 const STATE_FILE = path.join(DATA_DIR, 'notifications-state.json');
 const MAX_NOTIFICATIONS_PER_USER = 300;
 const GROUP_WINDOW_MS = 24 * 60 * 60 * 1000;

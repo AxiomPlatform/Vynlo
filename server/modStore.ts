@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { resolveDataDir } from './dataDir.ts';
 import {
   DEFAULT_INACTIVITY_SECONDS,
   DEFAULT_MAX_SESSION_MINUTES,
@@ -155,7 +156,7 @@ type StepUpTicket = {
   expiresAt: number;
 };
 
-const DATA_DIR = path.resolve(process.cwd(), '.vynlo-mod-data');
+const DATA_DIR = resolveDataDir('.vynlo-mod-data');
 const STORE_PATH = path.resolve(DATA_DIR, 'store.json');
 const CHALLENGE_TTL_MS = 2 * 60 * 1000;
 const STEP_UP_TICKET_TTL_MS = 60 * 1000;
