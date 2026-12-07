@@ -11,7 +11,6 @@ import {
   Megaphone,
   Shield,
   ShieldCheck,
-  ShieldPlus,
   Sparkles,
   Star,
   Wrench,
@@ -104,9 +103,46 @@ export function usePlatformRole(uid?: string | null, explicit?: ModeratorRole | 
   return explicit !== undefined ? explicit : resolved;
 }
 
+type BadgeIconComponent = React.ComponentType<{
+  className?: string;
+  strokeWidth?: number;
+}>;
+
+/**
+ * Crisp crossed hammer-and-wrench icon matching Lucide's 24x24 stroke geometry.
+ */
+function HammerWrenchIcon({
+  className = 'h-3.5 w-3.5',
+  strokeWidth = 2.2,
+}: {
+  className?: string;
+  strokeWidth?: number;
+}) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      {/* Hammer: top-left head to bottom-right handle */}
+      <path d="M14.5 14.5 L20 20" />
+      <path d="M9.5 9.5 L6.5 6.5" />
+      <path d="M4.2 8.8 L8.8 4.2 C9.6 3.4 10.9 3.4 11.7 4.2 L12.5 5 L9.8 7.7 L7.7 9.8 L5 12.5 L4.2 11.7 C3.4 10.9 3.4 9.6 4.2 8.8 Z" />
+      {/* Wrench: top-right open jaw to bottom-left handle */}
+      <path d="M14.7 6.3 a4.2 4.2 0 0 1 5.4 5.4 L18 9.6 L15.9 10.1 L15.4 12.2 L17.5 14.3 a4.2 4.2 0 0 1 -5.4 -5.4" />
+      <path d="M12.2 11.8 L4.6 19.4 a1.6 1.6 0 0 0 2.3 2.3 L14.5 14.1" />
+    </svg>
+  );
+}
+
 type SingleBadgeDef = {
   key: string;
-  Icon: LucideIcon;
+  Icon: BadgeIconComponent;
   label: string;
   subtitle: string;
   colorClass: string;
@@ -227,7 +263,7 @@ export function RoleBadge({
     } else if (effectivePlatform === 'senior_moderator') {
       badges.push({
         key: 'plat-smod',
-        Icon: ShieldCheck,
+        Icon: HammerWrenchIcon,
         label: 'Senior Moderator',
         subtitle: 'Official Vynlo Staff',
         colorClass: 'text-cobalt-600 hover:text-cobalt-700 dark:text-cobalt-400 dark:hover:text-cobalt-300',
@@ -235,7 +271,7 @@ export function RoleBadge({
     } else if (effectivePlatform === 'moderator') {
       badges.push({
         key: 'plat-mod',
-        Icon: Shield,
+        Icon: HammerWrenchIcon,
         label: 'Platform Moderator',
         subtitle: 'Official Vynlo Staff',
         colorClass: 'text-indigo-600 hover:text-indigo-700 dark:text-indigo-400 dark:hover:text-indigo-300',
@@ -243,7 +279,7 @@ export function RoleBadge({
     } else if (effectivePlatform === 'junior_moderator') {
       badges.push({
         key: 'plat-jmod',
-        Icon: ShieldPlus,
+        Icon: HammerWrenchIcon,
         label: 'Junior Moderator',
         subtitle: 'Official Vynlo Staff',
         colorClass: 'text-sky-600 hover:text-sky-700 dark:text-sky-400 dark:hover:text-sky-300',
@@ -272,7 +308,7 @@ export function RoleBadge({
     } else if (communityRole === 'moderator') {
       badges.push({
         key: 'comm-mod',
-        Icon: Shield,
+        Icon: HammerWrenchIcon,
         label: 'Community Moderator',
         subtitle: 'Community Role',
         colorClass: 'text-emerald-600 hover:text-emerald-700 dark:text-emerald-400 dark:hover:text-emerald-300',

@@ -8,6 +8,7 @@ import {
   CheckSquare,
   ChevronDown,
   Copy,
+  Eye,
   FileText,
   KeyRound,
   Layers,
@@ -16,9 +17,12 @@ import {
   LogOut,
   MessageSquare,
   MoreHorizontal,
+  NotebookPen,
   PenTool,
   RefreshCw,
   ShieldAlert,
+  SlidersHorizontal,
+  Target,
   Timer,
   Unlock,
   Users,
@@ -27,6 +31,12 @@ import {
 } from 'lucide-react';
 import { StudentAvatar } from '../components/StudentAvatar';
 import { AmbientMixerPopover } from '../components/study/AmbientMixerPopover';
+import {
+  DeskPersonalizePopover,
+  loadStudyDeskPrefs,
+  saveStudyDeskPrefs,
+  type StudyDeskPrefs,
+} from '../components/study/DeskPersonalizePopover';
 import { PomodoroPopover } from '../components/study/PomodoroPopover';
 import { StudyFlashcardsPollsPanel } from '../components/study/StudyFlashcardsPollsPanel';
 import { StudyNotesTasksPanel } from '../components/study/StudyNotesTasksPanel';
@@ -43,6 +53,7 @@ import {
   getStudyWebSocketUrl,
 } from '../lib/studyGroupApi';
 import {
+  FOCUS_STATUS_META,
   STUDY_STAGE_META,
   type FocusStatus,
   type PendingKnock,
@@ -111,11 +122,39 @@ export function StudyRoomPage() {
   const [sideOpen, setSideOpen] = useState(true);
   const [unreadCount, setUnreadCount] = useState(0);
   const [chatPreviews, setChatPreviews] = useState<StudyChatMessage[]>([]);
-  const [activePopover, setActivePopover] = useState<'stage' | 'pomodoro' | 'audio' | 'host' | null>(
-    null,
-  );
+  const [activePopover, setActivePopover] = useState<
+    'stage' | 'pomodoro' | 'audio' | 'desk' | 'host' | null
+  >(null);
   const [confirmEnd, setConfirmEnd] = useState(false);
   const [copiedInvite, setCopiedInvite] = useState(false);
+
+  // User-local Study Room desk personalization (surface, font, sidebar size, scratchpad, focus mode)
+  const [deskPrefs, setDeskPrefs] = useState<StudyDeskPrefs>(() => loadStudyDeskPrefs());
+  const updateDeskPrefs = useCallback((patch: Partial<StudyDeskPrefs>) => {
+    setDeskPrefs((prev) => {
+      const next = { ...prev, ...patch };
+      saveStudyDeskPrefs(next);
+      return next;
+    });
+  }, []);
+
+  const scratchKey = `vynlo-study-scratch-${roomId}`;
+  const [scratchText, setScratchText] = useState<string>(() => {
+    if (typeof window === 'undefined' || !roomId) return '';
+    try {
+      return window.localStorage.getItem(`vynlo-study-scratch-${roomId}`) ?? '';
+    } catch {
+      return '';
+    }
+  });
+  useEffect(() => {
+    if (!roomId) return;
+    try {
+      window.localStorage.setItem(scratchKey, scratchText);
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [roomId, scratchKey, scratchText]);
 
   const sideOpenRef = useRef(sideOpen);
   const mobileTabRef = useRef(mobileTab);
@@ -1189,51 +1228,106 @@ export function StudyRoomPage() {
           </div>
         </div>
 
-        {/* Center (md+): Unified Shared Stage Selector — everyone works on ONE activity together */}
+        {/* Center (md+): Direct segmented activity bar on xl+, compact dropdown on md–lg */}
         <div className="relative hidden shrink-0 md:block">
-          {canSwitchStage ? (
-            <button
-              type="button"
-              onClick={() => setActivePopover((p) => (p === 'stage' ? null : 'stage'))}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-900 transition-colors hover:border-slate-300 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:hover:bg-slate-800"
-            >
-              <span className="hidden text-[11px] font-normal text-slate-500 lg:inline dark:text-slate-400">
-                Together:
+          {/* xl+ inline segmented switcher for effortless spatial navigation */}
+          <div className="hidden items-center gap-0.5 rounded-xl bg-slate-100/90 p-1 xl:flex dark:bg-slate-900">
+            {STAGE_OPTIONS.map((opt) => {
+              const Icon = opt.icon;
+              const selected = opt.id === activeStage;
+              const count = getStageCountLabel(opt.id);
+              const disabled = !canSwitchStage && !selected;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => handleSelectStage(opt.id)}
+                  title={
+                    disabled
+                      ? 'The host is currently leading which activity is active'
+                      : `${STUDY_STAGE_META[opt.id].label} — ${opt.hint}`
+                  }
+                  className={`inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                    selected
+                      ? 'bg-white font-semibold text-slate-950 shadow-xs dark:bg-slate-800 dark:text-white'
+                      : disabled
+                        ? 'cursor-not-allowed text-slate-400/70 dark:text-slate-600'
+                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
+                  }`}
+                >
+                  <Icon
+                    className={`h-3.5 w-3.5 ${
+                      selected
+                        ? 'text-cobalt-600 dark:text-cobalt-400'
+                        : 'text-slate-400 dark:text-slate-500'
+                    }`}
+                  />
+                  <span>{STUDY_STAGE_META[opt.id].shortLabel}</span>
+                  {count && (
+                    <span className="font-mono text-[10px] tabular-nums text-slate-400 dark:text-slate-500">
+                      {count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+            {!canSwitchStage && (
+              <span
+                title="Host leads which activity everyone works on"
+                className="inline-flex items-center px-1.5 text-slate-400"
+              >
+                <Lock className="h-3 w-3" />
               </span>
-              <ActiveStageIcon className="h-3.5 w-3.5 text-cobalt-600 dark:text-cobalt-400" />
-              <span>{STUDY_STAGE_META[activeStage].label}</span>
-              {activeStageCount && (
-                <span className="font-mono text-[10px] font-medium text-slate-500 tabular-nums dark:text-slate-400">
-                  {activeStageCount}
+            )}
+          </div>
+
+          {/* md–lg compact dropdown */}
+          <div className="xl:hidden">
+            {canSwitchStage ? (
+              <button
+                type="button"
+                onClick={() => setActivePopover((p) => (p === 'stage' ? null : 'stage'))}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-900 transition-colors hover:border-slate-300 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:hover:bg-slate-800"
+              >
+                <span className="hidden text-[11px] font-normal text-slate-500 lg:inline dark:text-slate-400">
+                  Together:
                 </span>
-              )}
-              <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
-            </button>
-          ) : (
-            <div
-              title="The host leads which activity everyone is working on together"
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-medium text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200"
-            >
-              <span className="hidden text-[11px] text-slate-500 lg:inline dark:text-slate-400">
-                Together:
-              </span>
-              <ActiveStageIcon className="h-3.5 w-3.5 text-cobalt-600 dark:text-cobalt-400" />
-              <span className="font-semibold text-slate-900 dark:text-white">
-                {STUDY_STAGE_META[activeStage].label}
-              </span>
-              {activeStageCount && (
-                <span className="font-mono text-[10px] text-slate-500 tabular-nums dark:text-slate-400">
-                  {activeStageCount}
+                <ActiveStageIcon className="h-3.5 w-3.5 text-cobalt-600 dark:text-cobalt-400" />
+                <span>{STUDY_STAGE_META[activeStage].label}</span>
+                {activeStageCount && (
+                  <span className="font-mono text-[10px] font-medium text-slate-500 tabular-nums dark:text-slate-400">
+                    {activeStageCount}
+                  </span>
+                )}
+                <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+              </button>
+            ) : (
+              <div
+                title="The host leads which activity everyone is working on together"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-medium text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200"
+              >
+                <span className="hidden text-[11px] text-slate-500 lg:inline dark:text-slate-400">
+                  Together:
                 </span>
-              )}
-              <Lock className="h-3 w-3 text-slate-400" />
-            </div>
-          )}
-          {activePopover === 'stage' && canSwitchStage && (
-            <div className="absolute top-full left-1/2 z-40 mt-2 -translate-x-1/2">
-              {renderStageMenu()}
-            </div>
-          )}
+                <ActiveStageIcon className="h-3.5 w-3.5 text-cobalt-600 dark:text-cobalt-400" />
+                <span className="font-semibold text-slate-900 dark:text-white">
+                  {STUDY_STAGE_META[activeStage].label}
+                </span>
+                {activeStageCount && (
+                  <span className="font-mono text-[10px] text-slate-500 tabular-nums dark:text-slate-400">
+                    {activeStageCount}
+                  </span>
+                )}
+                <Lock className="h-3 w-3 text-slate-400" />
+              </div>
+            )}
+            {activePopover === 'stage' && canSwitchStage && (
+              <div className="absolute top-full left-1/2 z-40 mt-2 -translate-x-1/2">
+                {renderStageMenu()}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Right: Pomodoro, Sounds, Invite, More/Host menu, Desktop Chat toggle */}
@@ -1319,6 +1413,33 @@ export function StudyRoomPage() {
                       eng.setChannelVolume(k, 0),
                     );
                   }}
+                  onClose={() => setActivePopover(null)}
+                />
+              </div>
+            )}
+          </div>
+
+          {/* Personalize your desk */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setActivePopover((p) => (p === 'desk' ? null : 'desk'))}
+              title="Personalize your study desk"
+              aria-label="Personalize your study desk"
+              className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border px-2 text-xs font-medium transition-colors ${
+                activePopover === 'desk' || deskPrefs.focusMode || deskPrefs.showScratchpad
+                  ? 'border-cobalt-300 bg-cobalt-50 text-cobalt-700 dark:border-cobalt-800 dark:bg-cobalt-950/50 dark:text-cobalt-300'
+                  : 'border-slate-200 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+              }`}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <span className="hidden xl:inline">Desk</span>
+            </button>
+            {activePopover === 'desk' && (
+              <div className="fixed inset-x-3 top-14 z-40 flex justify-center sm:absolute sm:inset-x-auto sm:top-full sm:right-0 sm:mt-2 sm:block">
+                <DeskPersonalizePopover
+                  prefs={deskPrefs}
+                  onChange={updateDeskPrefs}
                   onClose={() => setActivePopover(null)}
                 />
               </div>
@@ -1508,6 +1629,29 @@ export function StudyRoomPage() {
         </div>
       </header>
 
+      {/* Subtle session countdown hairline */}
+      <div
+        aria-hidden="true"
+        className="h-[2px] w-full shrink-0 bg-slate-200/70 dark:bg-slate-800/80"
+      >
+        <div
+          className={`h-full transition-all duration-1000 ${
+            isUnderFiveMin ? 'bg-amber-500' : 'bg-cobalt-600/70 dark:bg-cobalt-400/70'
+          }`}
+          style={{
+            width: `${Math.min(
+              100,
+              Math.max(
+                2,
+                Math.round(
+                  (roomRemainingSeconds / Math.max(60, snapshot.durationMinutes * 60)) * 100,
+                ),
+              ),
+            )}%`,
+          }}
+        />
+      </div>
+
       {/* Mobile slim Shared Stage bar (< md) */}
       <div className="relative z-20 flex h-9 shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-3 md:hidden dark:border-slate-800 dark:bg-[#0B101D]">
         <div className="flex min-w-0 items-center gap-1.5 text-xs">
@@ -1570,10 +1714,122 @@ export function StudyRoomPage() {
         </div>
       )}
 
-      {/* Main split: Single Shared Active Stage + Always-Visible Docked Chat Panel (md+) */}
+      {/* Main split: Live Presence Strip + Shared Stage + Breathable Chat Panel */}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        <main className="min-w-0 flex-1 overflow-hidden">
-          <div className={`h-full w-full ${mobileTab === 'stage' ? 'block' : 'hidden md:block'}`}>
+        <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          {/* Collaborative Presence & Session Goal Bar (hidden in Quiet Focus Mode) */}
+          {!deskPrefs.focusMode && mobileTab === 'stage' && (() => {
+            const onlineList = snapshot.members.filter((m) => m.online);
+            const meMember = snapshot.members.find((m) => m.uid === currentUid);
+            const myStatus: FocusStatus = meMember?.focusStatus ?? 'focusing';
+            const shownAvatars = onlineList.slice(0, 5);
+            const extraCount = Math.max(0, onlineList.length - shownAvatars.length);
+            return (
+              <div className="hidden shrink-0 items-center justify-between gap-4 border-b border-slate-200/80 bg-white/85 px-4 py-1.5 text-xs backdrop-blur-xs md:flex dark:border-slate-800/80 dark:bg-[#0B111F]/90">
+                {/* Left: Who is studying together right now */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSideTab('people');
+                    setSideOpen(true);
+                  }}
+                  className="group flex min-w-0 items-center gap-2.5 text-left"
+                >
+                  <div className="flex -space-x-1.5 shrink-0">
+                    {shownAvatars.map((member) => (
+                      <span
+                        key={member.uid}
+                        title={`${member.displayName} (@${member.username}) · ${
+                          FOCUS_STATUS_META[member.focusStatus]?.label ?? 'Studying'
+                        }`}
+                        className="rounded-full ring-2 ring-white dark:ring-[#0B111F]"
+                      >
+                        <StudentAvatar
+                          username={member.username}
+                          uid={member.uid}
+                          imageUrl={member.avatarUrl}
+                          color={member.avatarColor as AvatarColorId}
+                          preset={member.avatarPreset as AvatarPresetId}
+                          size="xs"
+                        />
+                      </span>
+                    ))}
+                  </div>
+                  <span className="truncate text-[11px] text-slate-600 group-hover:text-slate-900 dark:text-slate-300 dark:group-hover:text-white">
+                    {onlineList.length <= 1 ? (
+                      <>Studying solo — invite peers with code <span className="font-mono font-medium">{snapshot.inviteCode}</span></>
+                    ) : (
+                      <>
+                        <span className="font-medium text-slate-800 dark:text-slate-100">
+                          {shownAvatars
+                            .slice(0, 2)
+                            .map((m) => `@${m.username}`)
+                            .join(', ')}
+                        </span>
+                        {onlineList.length > 2 && (
+                          <span>
+                            {' '}
+                            +{onlineList.length - 2 + (extraCount > 0 ? 0 : 0)} studying
+                          </span>
+                        )}
+                      </>
+                    )}
+                  </span>
+                </button>
+
+                {/* Center: Shared Session Goal */}
+                {snapshot.goal && (
+                  <div
+                    title={snapshot.goal}
+                    className="hidden min-w-0 max-w-md items-center gap-1.5 text-[11px] text-slate-600 lg:flex dark:text-slate-300"
+                  >
+                    <Target className="h-3.5 w-3.5 shrink-0 text-cobalt-600 dark:text-cobalt-400" />
+                    <span className="truncate">{snapshot.goal}</span>
+                  </div>
+                )}
+
+                {/* Right: Quick personal study status switcher */}
+                <div className="flex shrink-0 items-center gap-1">
+                  <span className="mr-1 hidden text-[11px] text-slate-400 xl:inline dark:text-slate-500">
+                    Your status:
+                  </span>
+                  {(['focusing', 'open', 'break'] as FocusStatus[]).map((st) => {
+                    const active = myStatus === st;
+                    return (
+                      <button
+                        key={st}
+                        type="button"
+                        onClick={() => sendWs({ type: 'member:status', focusStatus: st })}
+                        className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                          active
+                            ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-950'
+                            : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200'
+                        }`}
+                      >
+                        {FOCUS_STATUS_META[st].shortLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
+
+          {deskPrefs.focusMode && mobileTab === 'stage' && (
+            <div className="hidden shrink-0 items-center justify-between border-b border-slate-200/70 bg-slate-50/90 px-4 py-1 text-[11px] text-slate-500 md:flex dark:border-slate-800/70 dark:bg-[#0B111F] dark:text-slate-400">
+              <span>Quiet focus mode — presence bar and chat tucked away.</span>
+              <button
+                type="button"
+                onClick={() => updateDeskPrefs({ focusMode: false })}
+                className="inline-flex items-center gap-1 font-medium text-cobalt-700 hover:text-cobalt-800 dark:text-cobalt-400"
+              >
+                <Eye className="h-3 w-3" />
+                Exit focus mode
+              </button>
+            </div>
+          )}
+
+          <div className={`min-h-0 flex-1 w-full ${mobileTab === 'stage' ? 'block' : 'hidden md:block'}`}>
             {(activeStage === 'notes' || activeStage === 'tasks') && (
               <StudyNotesTasksPanel
                 view={activeStage}
@@ -1645,6 +1901,8 @@ export function StudyRoomPage() {
                 polls={snapshot.polls}
                 currentUid={currentUid}
                 isStaff={isStaff}
+                deskSurfaceClass={`vynlo-desk-${deskPrefs.surface}`}
+                cardFont={deskPrefs.cardFont}
                 onAddCard={(input) =>
                   sendWs({ type: 'card:add', id: makeClientId('crd'), ...input })
                 }
@@ -1660,6 +1918,36 @@ export function StudyRoomPage() {
             )}
           </div>
 
+          {/* Collapsible Private Scratchpad (only visible to current student, saved per room) */}
+          {deskPrefs.showScratchpad && mobileTab === 'stage' && (
+            <div className="shrink-0 border-t border-slate-200 bg-white px-4 py-2.5 dark:border-slate-800 dark:bg-[#0D1321]">
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                  <NotebookPen className="h-3.5 w-3.5 text-cobalt-600 dark:text-cobalt-400" />
+                  <span>Private scratchpad</span>
+                  <span className="font-normal text-slate-400 dark:text-slate-500">
+                    · saved locally on this device
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => updateDeskPrefs({ showScratchpad: false })}
+                  aria-label="Hide scratchpad"
+                  className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <textarea
+                rows={2}
+                value={scratchText}
+                onChange={(e) => setScratchText(e.target.value)}
+                placeholder="Jot rough steps, formulas, or questions you want to ask next..."
+                className="w-full resize-none rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-cobalt-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              />
+            </div>
+          )}
+
           {/* Native full-screen Chat / Q&A / People view on mobile (< md) */}
           {(mobileTab === 'chat' || mobileTab === 'people') && (
             <div className="h-full w-full md:hidden">
@@ -1668,9 +1956,15 @@ export function StudyRoomPage() {
           )}
         </main>
 
-        {/* Docked live Chat / Q&A / People side panel on md+ */}
-        {sideOpen && (
-          <aside className="hidden h-full w-[280px] shrink-0 border-l border-slate-200 md:block lg:w-[320px] xl:w-[350px] dark:border-slate-800">
+        {/* Docked live Chat / Q&A / People side panel on md+ (wider, less cramped, hidden in focus mode) */}
+        {sideOpen && !deskPrefs.focusMode && (
+          <aside
+            className={`hidden h-full shrink-0 border-l border-slate-200 md:block dark:border-slate-800 ${
+              deskPrefs.sidebarSize === 'spacious'
+                ? 'w-[360px] lg:w-[400px] xl:w-[430px]'
+                : 'w-[320px] lg:w-[355px] xl:w-[385px]'
+            }`}
+          >
             <StudySidePanel {...sidePanelProps} />
           </aside>
         )}

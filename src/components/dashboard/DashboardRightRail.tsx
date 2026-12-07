@@ -1,11 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, Calendar, Clock, Plus, Users } from 'lucide-react';
-import {
-  COMMUNITIES,
-  SAMPLE_EVENTS,
-  type ModalContext,
-} from '../../data/mockData';
+import { ArrowRight, Clock, Plus, Users } from 'lucide-react';
+import type { ModalContext } from '../../data/mockData';
+import { listCommunitiesApi } from '../../lib/communityApi';
+import type { CommunitySummary } from '../../lib/communityTypes';
 import { fetchStudyRooms, formatCountdown } from '../../lib/studyGroupApi';
 import type { StudyRoomSummary } from '../../lib/studyGroupTypes';
 import type { InterestOption } from '../../lib/validation';
@@ -24,30 +22,44 @@ type DashboardRightRailProps = {
 export function DashboardRightRail({
   userInterests,
   elapsedSeconds,
-  joinedCommunityIds,
-  onToggleJoinCommunity,
   onNavigateSection,
   onSelectTopicFilter,
-  onOpenModal,
 }: DashboardRightRailProps) {
   const [liveRooms, setLiveRooms] = useState<StudyRoomSummary[]>([]);
   const [roomsLoaded, setRoomsLoaded] = useState(false);
+  const [topCommunities, setTopCommunities] = useState<CommunitySummary[]>([]);
+  const [communitiesLoaded, setCommunitiesLoaded] = useState(false);
 
   useEffect(() => {
     let active = true;
-    const load = async () => {
+    const loadRooms = async () => {
       try {
         const res = await fetchStudyRooms();
         if (active) {
-          setLiveRooms(res.livePublic.slice(0, 2));
+          setLiveRooms(res.livePublic.slice(0, 3));
           setRoomsLoaded(true);
         }
       } catch {
         if (active) setRoomsLoaded(true);
       }
     };
-    void load();
-    const timer = window.setInterval(() => void load(), 30_000);
+    const loadCommunities = async () => {
+      try {
+        const res = await listCommunitiesApi({ tab: 'popular', limit: 5 });
+        if (active) {
+          const sorted = [...res.items].sort(
+            (a, b) => b.memberCount - a.memberCount || b.postCount - a.postCount,
+          );
+          setTopCommunities(sorted.slice(0, 5));
+          setCommunitiesLoaded(true);
+        }
+      } catch {
+        if (active) setCommunitiesLoaded(true);
+      }
+    };
+    void loadRooms();
+    void loadCommunities();
+    const timer = window.setInterval(() => void loadRooms(), 30_000);
     return () => {
       active = false;
       window.clearInterval(timer);
@@ -56,17 +68,9 @@ export function DashboardRightRail({
 
   const nowMs = Date.now() + elapsedSeconds * 0; // re-evaluated each second via elapsedSeconds prop
 
-  const recommended = [...COMMUNITIES]
-    .sort((a, b) => {
-      const aMatch = userInterests.includes(a.name as InterestOption) ? 1 : 0;
-      const bMatch = userInterests.includes(b.name as InterestOption) ? 1 : 0;
-      return bMatch - aMatch;
-    })
-    .slice(0, 4);
-
   return (
     <aside
-      aria-label="Recommendations and upcoming activity"
+      aria-label="Top communities and active study rooms"
       className="hidden xl:block xl:w-[300px] xl:shrink-0 xl:sticky xl:top-[76px] space-y-4"
     >
       {/* Your tracked interests (quick filter links) */}
@@ -103,58 +107,93 @@ export function DashboardRightRail({
         </section>
       )}
 
-      {/* Recommended Communities */}
+      {/* Top Real Communities Ranked by Most Members */}
       <section className="rounded-2xl border border-slate-200/90 bg-white p-5 dark:border-slate-800 dark:bg-[#0D1321]">
         <div className="flex items-center justify-between gap-2">
           <h2 className="font-display text-[13.5px] font-semibold text-slate-950 dark:text-slate-100">
-            Communities
+            Top communities
           </h2>
-          <button
-            type="button"
-            onClick={() => onNavigateSection('communities')}
+          <Link
+            to="/communities"
             className="text-xs font-medium text-cobalt-700 hover:text-cobalt-800 dark:text-cobalt-400 dark:hover:text-cobalt-300"
           >
-            All
-          </button>
+            See all
+          </Link>
         </div>
         <p className="mt-0.5 text-[11px] text-slate-400 dark:text-slate-500">
-          Tailored to your interests · Preview
+          Ranked by member count
         </p>
 
-        <ul className="mt-3.5 divide-y divide-slate-100 dark:divide-slate-800/80">
-          {recommended.map((community) => {
-            const joined = Boolean(joinedCommunityIds[community.id]);
-            const matchesInterest = userInterests.includes(community.name as InterestOption);
-            return (
-              <li
-                key={community.id}
-                className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
-              >
-                <div className="min-w-0">
-                  <p className="truncate text-[13px] font-medium text-slate-900 dark:text-slate-100">
-                    {community.name}
-                  </p>
-                  <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
-                    <span className="font-mono tabular-nums">{community.memberCount}</span> members
-                    {matchesInterest ? ' · Match' : ''}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onToggleJoinCommunity(community.id)}
-                  aria-pressed={joined}
-                  className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                    joined
-                      ? 'bg-cobalt-50 text-cobalt-700 hover:bg-cobalt-100 dark:bg-cobalt-600/15 dark:text-cobalt-300 dark:hover:bg-cobalt-600/25'
-                      : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
-                  }`}
+        {!communitiesLoaded ? (
+          <div className="mt-3.5 space-y-2.5">
+            {[0, 1, 2].map((i) => (
+              <div
+                key={i}
+                className="h-10 animate-pulse rounded-lg bg-slate-100 dark:bg-slate-800/60"
+              />
+            ))}
+          </div>
+        ) : topCommunities.length === 0 ? (
+          <div className="mt-3.5 space-y-2 py-1">
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              No communities created yet.
+            </p>
+            <Link
+              to="/communities"
+              className="inline-flex items-center gap-1 text-xs font-medium text-cobalt-700 hover:text-cobalt-800 dark:text-cobalt-400 dark:hover:text-cobalt-300"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Create the first one
+            </Link>
+          </div>
+        ) : (
+          <ul className="mt-3.5 divide-y divide-slate-100 dark:divide-slate-800/80">
+            {topCommunities.map((community, idx) => {
+              const joined = community.viewerStatus === 'approved';
+              return (
+                <li
+                  key={community.id}
+                  className="py-2.5 first:pt-0 last:pb-0"
                 >
-                  {joined ? 'Joined' : 'Join'}
-                </button>
-              </li>
-            );
-          })}
-        </ul>
+                  <Link
+                    to={`/c/${community.username}`}
+                    className="group flex items-center justify-between gap-2.5"
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span className="w-4 shrink-0 font-mono text-[11px] font-semibold tabular-nums text-slate-400 dark:text-slate-500">
+                        {idx + 1}
+                      </span>
+                      {community.avatarUrl ? (
+                        <img
+                          src={community.avatarUrl}
+                          alt={community.name}
+                          className="h-8 w-8 shrink-0 rounded-lg border border-slate-200 object-cover dark:border-slate-800"
+                        />
+                      ) : (
+                        <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-cobalt-50 font-display text-xs font-bold text-cobalt-700 dark:bg-slate-800 dark:text-cobalt-400">
+                          {community.name.slice(0, 1).toUpperCase()}
+                        </span>
+                      )}
+                      <div className="min-w-0">
+                        <p className="truncate text-[13px] font-medium text-slate-900 transition-colors group-hover:text-cobalt-700 dark:text-slate-100 dark:group-hover:text-cobalt-400">
+                          {community.name}
+                        </p>
+                        <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                          <span className="font-mono tabular-nums">
+                            {community.memberCount.toLocaleString()}
+                          </span>{' '}
+                          {community.memberCount === 1 ? 'member' : 'members'}
+                          {joined ? ' · Joined' : ''}
+                        </p>
+                      </div>
+                    </div>
+                    <ArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-300 transition-transform group-hover:translate-x-0.5 group-hover:text-cobalt-600 dark:text-slate-600 dark:group-hover:text-cobalt-400" />
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        )}
       </section>
 
       {/* Active Temporary Study Groups — hairline divided (no nested cards) */}
@@ -246,39 +285,6 @@ export function DashboardRightRail({
             })
           )}
         </div>
-      </section>
-
-      {/* Upcoming Community Events */}
-      <section className="rounded-2xl border border-slate-200/90 bg-white p-5 dark:border-slate-800 dark:bg-[#0D1321]">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="font-display text-[13.5px] font-semibold text-slate-950 dark:text-slate-100">
-            Upcoming events
-          </h2>
-          <button
-            type="button"
-            onClick={() => onNavigateSection('events')}
-            className="text-xs font-medium text-cobalt-700 hover:text-cobalt-800 dark:text-cobalt-400 dark:hover:text-cobalt-300"
-          >
-            Browse
-          </button>
-        </div>
-        <p className="mt-0.5 text-[11px] text-slate-400 dark:text-slate-500">
-          Illustrative sample events
-        </p>
-
-        <ul className="mt-3.5 divide-y divide-slate-100 dark:divide-slate-800/80">
-          {SAMPLE_EVENTS.map((evt) => (
-            <li key={evt.id} className="py-2.5 first:pt-0 last:pb-0">
-              <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                {evt.title}
-              </p>
-              <p className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
-                <Calendar className="h-3 w-3 shrink-0 text-slate-400 dark:text-slate-500" />
-                <span className="truncate">{evt.dateLabel}</span>
-              </p>
-            </li>
-          ))}
-        </ul>
       </section>
     </aside>
   );

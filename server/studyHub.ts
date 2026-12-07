@@ -125,6 +125,28 @@ async function requireVerifiedStudent(req: AuthedRequest, res: Response, next: N
 
 export function createStudyGroupsRouter() {
   const router = express.Router();
+
+  // Public read-only list of live public study groups for homepage showcase (no invite codes or PII)
+  router.get('/public-live', (req, res: Response) => {
+    const rawLimit = Number(req.query.limit ?? 3);
+    const limit = Number.isFinite(rawLimit) ? Math.min(9, Math.max(1, Math.floor(rawLimit))) : 3;
+    const { livePublic } = studyStore.listRoomsForViewer('__public_preview__');
+    const items = livePublic.slice(0, limit).map((room) => ({
+      id: room.id,
+      title: room.title,
+      subject: room.subject,
+      goal: room.goal,
+      hostUsername: room.hostUsername,
+      onlineCount: room.onlineCount,
+      capacity: room.capacity,
+      durationMinutes: room.durationMinutes,
+      expiresAt: room.expiresAt,
+      createdAt: room.createdAt,
+    }));
+    res.setHeader('Cache-Control', 'public, max-age=15');
+    res.status(200).json({ serverNow: Date.now(), items });
+  });
+
   router.use(requireVerifiedStudent);
 
   // List live public rooms, my joined rooms, and archived recaps

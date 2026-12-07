@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   BarChart3,
+  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Layers,
+  Lightbulb,
   Lock,
   Plus,
   RotateCw,
@@ -30,7 +32,11 @@ type StudyFlashcardsPollsPanelProps = {
   }) => void;
   onVotePoll: (pollId: string, optionIndex: number) => void;
   onClosePoll: (pollId: string) => void;
+  deskSurfaceClass?: string;
+  cardFont?: 'sans' | 'serif';
 };
+
+type DeckFilter = 'all' | 'review' | 'mastered';
 
 export function StudyFlashcardsPollsPanel({
   view,
@@ -43,11 +49,14 @@ export function StudyFlashcardsPollsPanel({
   onCreatePoll,
   onVotePoll,
   onClosePoll,
+  deskSurfaceClass = 'vynlo-desk-dots',
+  cardFont = 'sans',
 }: StudyFlashcardsPollsPanelProps) {
   const [composerOpen, setComposerOpen] = useState(false);
 
   // Flashcards state
   const [deckOrder, setDeckOrder] = useState<string[]>([]);
+  const [deckFilter, setDeckFilter] = useState<DeckFilter>('all');
   const [cardIndex, setCardIndex] = useState(0);
   const [flipped, setFlipped] = useState(false);
   const [showHint, setShowHint] = useState(false);
@@ -82,16 +91,24 @@ export function StudyFlashcardsPollsPanel({
     return deckOrder.map((id) => map.get(id)).filter((c): c is StudyFlashcard => Boolean(c));
   }, [flashcards, deckOrder]);
 
+  const visibleCards = useMemo(() => {
+    if (deckFilter === 'review') return orderedCards.filter((c) => !masteredIds.has(c.id));
+    if (deckFilter === 'mastered') return orderedCards.filter((c) => masteredIds.has(c.id));
+    return orderedCards;
+  }, [orderedCards, deckFilter, masteredIds]);
+
   useEffect(() => {
-    if (cardIndex >= orderedCards.length && orderedCards.length > 0) {
-      setCardIndex(orderedCards.length - 1);
+    if (cardIndex >= visibleCards.length && visibleCards.length > 0) {
+      setCardIndex(visibleCards.length - 1);
+    } else if (visibleCards.length === 0 && cardIndex !== 0) {
+      setCardIndex(0);
     }
-  }, [cardIndex, orderedCards.length]);
+  }, [cardIndex, visibleCards.length]);
 
-  const activeCard = orderedCards[cardIndex] ?? null;
+  const activeCard = visibleCards[cardIndex] ?? null;
 
   useEffect(() => {
-    if (view !== 'flashcards' || orderedCards.length === 0 || composerOpen) return;
+    if (view !== 'flashcards' || visibleCards.length === 0 || composerOpen) return;
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (
@@ -106,16 +123,25 @@ export function StudyFlashcardsPollsPanel({
       } else if (e.key === 'ArrowRight') {
         setFlipped(false);
         setShowHint(false);
-        setCardIndex((i) => (i + 1) % orderedCards.length);
+        setCardIndex((i) => (i + 1) % visibleCards.length);
       } else if (e.key === 'ArrowLeft') {
         setFlipped(false);
         setShowHint(false);
-        setCardIndex((i) => (i - 1 + orderedCards.length) % orderedCards.length);
+        setCardIndex((i) => (i - 1 + visibleCards.length) % visibleCards.length);
+      } else if ((e.key === 'm' || e.key === 'M') && activeCard) {
+        setMasteredIds((prev) => {
+          const next = new Set(prev);
+          if (next.has(activeCard.id)) next.delete(activeCard.id);
+          else next.add(activeCard.id);
+          return next;
+        });
+      } else if ((e.key === 'h' || e.key === 'H') && activeCard?.hint) {
+        setShowHint((s) => !s);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [view, orderedCards.length, composerOpen]);
+  }, [view, visibleCards.length, composerOpen, activeCard]);
 
   const shuffleDeck = () => {
     setDeckOrder((prev) => {
@@ -175,17 +201,65 @@ export function StudyFlashcardsPollsPanel({
 
   if (view === 'flashcards') {
     const masteredCount = orderedCards.filter((c) => masteredIds.has(c.id)).length;
+    const reviewCount = Math.max(0, orderedCards.length - masteredCount);
+    const masteryPct =
+      orderedCards.length > 0 ? Math.round((masteredCount / orderedCards.length) * 100) : 0;
+    const contributorsCount = new Set(orderedCards.map((c) => c.authorUsername)).size;
+    const cardTextFont =
+      cardFont === 'serif'
+        ? "font-['Fraunces',Georgia,ui-serif,serif]"
+        : 'font-display';
 
     return (
-      <section className="flex h-full min-h-0 flex-col bg-white dark:bg-[#0D1321]">
-        <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-3.5 py-2 dark:border-slate-800">
-          <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
-            <Layers className="h-3.5 w-3.5 text-cobalt-600 dark:text-cobalt-400" />
-            <span className="font-medium text-slate-900 dark:text-white">Shared Deck</span>
-            <span className="font-mono text-slate-400 tabular-nums">
-              {orderedCards.length} cards
-              {orderedCards.length > 0 ? ` · ${masteredCount} mastered` : ''}
-            </span>
+      <section className={`flex h-full min-h-0 flex-col ${deskSurfaceClass}`}>
+        {/* Grounded Studio Toolbar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/90 bg-white/95 px-4 py-2.5 backdrop-blur-xs dark:border-slate-800 dark:bg-[#0D1321]/95">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <div className="flex items-center gap-2 text-xs">
+              <Layers className="h-3.5 w-3.5 text-cobalt-600 dark:text-cobalt-400" />
+              <span className="font-display font-semibold text-slate-900 dark:text-white">
+                Shared Deck
+              </span>
+              <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">
+                ·
+              </span>
+              <span className="font-mono text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
+                {orderedCards.length} {orderedCards.length === 1 ? 'card' : 'cards'}
+                {contributorsCount > 0
+                  ? ` · ${contributorsCount} ${contributorsCount === 1 ? 'contributor' : 'contributors'}`
+                  : ''}
+              </span>
+            </div>
+
+            {orderedCards.length > 0 && !composerOpen && (
+              <div className="flex items-center gap-0.5 rounded-lg bg-slate-100 p-0.5 dark:bg-slate-900">
+                {(
+                  [
+                    { id: 'all', label: `All (${orderedCards.length})` },
+                    { id: 'review', label: `Review (${reviewCount})` },
+                    { id: 'mastered', label: `Mastered (${masteredCount})` },
+                  ] as const
+                ).map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => {
+                      setDeckFilter(f.id);
+                      setCardIndex(0);
+                      setFlipped(false);
+                      setShowHint(false);
+                    }}
+                    className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                      deckFilter === f.id
+                        ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
+                        : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="flex items-center gap-1.5">
@@ -193,18 +267,18 @@ export function StudyFlashcardsPollsPanel({
               <button
                 type="button"
                 onClick={shuffleDeck}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
               >
-                <Shuffle className="h-3 w-3" />
+                <Shuffle className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">Shuffle</span>
               </button>
             )}
             <button
               type="button"
               onClick={() => setComposerOpen((v) => !v)}
-              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
+              className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
                 composerOpen
-                  ? 'border border-slate-200 text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200'
+                  ? 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
                   : 'bg-cobalt-600 text-white hover:bg-cobalt-700'
               }`}
             >
@@ -214,184 +288,374 @@ export function StudyFlashcardsPollsPanel({
           </div>
         </div>
 
-        <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto p-4 sm:p-6">
-          {composerOpen ? (
-            <form
-              onSubmit={handleAddCard}
-              className="w-full max-w-md space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-900/60"
-            >
-              <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
-                Add a shared flashcard
-              </h3>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
-                  Front (question or term)
-                </label>
-                <textarea
-                  autoFocus
-                  rows={2}
-                  required
-                  maxLength={320}
-                  value={front}
-                  onChange={(e) => setFront(e.target.value)}
-                  placeholder="e.g. What is the derivative of ln(x)?"
-                  className="w-full resize-none rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-cobalt-500 focus:outline-none sm:text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
-                  Back (answer)
-                </label>
-                <textarea
-                  rows={3}
-                  required
-                  maxLength={500}
-                  value={back}
-                  onChange={(e) => setBack(e.target.value)}
-                  placeholder="e.g. 1 / x (for x > 0)"
-                  className="w-full resize-none rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-cobalt-500 focus:outline-none sm:text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <input
-                  type="text"
-                  maxLength={140}
-                  value={hint}
-                  onChange={(e) => setHint(e.target.value)}
-                  placeholder="Hint (optional)"
-                  className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-cobalt-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-                />
-                <input
-                  type="text"
-                  maxLength={32}
-                  value={tag}
-                  onChange={(e) => setTag(e.target.value)}
-                  placeholder="Tag (optional)"
-                  className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-cobalt-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-                />
-              </div>
-              <button
-                type="submit"
-                disabled={!front.trim() || !back.trim()}
-                className="w-full rounded-lg bg-cobalt-600 px-3 py-2 text-xs font-semibold text-white hover:bg-cobalt-700 disabled:opacity-45"
-              >
-                Save to shared deck
-              </button>
-            </form>
-          ) : activeCard ? (
-            <div className="w-full max-w-lg space-y-4">
-              <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-                <span className="font-mono tabular-nums">
-                  Card {cardIndex + 1} of {orderedCards.length}
-                </span>
-                <span>
-                  {activeCard.tag ? `${activeCard.tag} · ` : ''}by @{activeCard.authorUsername}
-                </span>
-              </div>
+        {/* Subtle Mastery Progress Bar across studio top */}
+        {orderedCards.length > 0 && (
+          <div className="h-1 w-full bg-slate-200/70 dark:bg-slate-800/80" aria-hidden="true">
+            <div
+              className="h-full bg-emerald-500 transition-all duration-300 dark:bg-emerald-400"
+              style={{ width: `${masteryPct}%` }}
+            />
+          </div>
+        )}
 
-              <button
-                type="button"
-                onClick={() => setFlipped((f) => !f)}
-                className="flex min-h-[220px] w-full flex-col items-center justify-center rounded-2xl border border-slate-200 bg-slate-50 p-6 text-center transition-colors hover:border-cobalt-300 dark:border-slate-800 dark:bg-slate-900/70 dark:hover:border-cobalt-700"
+        {/* Two-column Studio Body: Tactile Card Stage + Scannable Deck Rail */}
+        <div className="flex min-h-0 flex-1 flex-col xl:flex-row overflow-hidden">
+          <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-4 py-6 sm:px-8 sm:py-8">
+            {composerOpen ? (
+              <form
+                onSubmit={handleAddCard}
+                className="w-full max-w-lg space-y-3.5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-[#0D1321]"
               >
-                <span className="mb-3 text-[11px] font-semibold tracking-wider text-cobalt-600 uppercase dark:text-cobalt-400">
-                  {flipped ? 'Answer' : 'Question'}
-                </span>
-                <p className="font-display text-lg font-semibold leading-snug text-slate-900 dark:text-white">
-                  {flipped ? activeCard.back : activeCard.front}
-                </p>
-                {!flipped && activeCard.hint && showHint && (
-                  <p className="mt-3 text-xs text-slate-500 italic dark:text-slate-400">
-                    Hint: {activeCard.hint}
+                <div>
+                  <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                    Add a shared flashcard
+                  </h3>
+                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                    Appears instantly in everyone&apos;s deck in this room.
                   </p>
-                )}
-                <span className="mt-5 inline-flex items-center gap-1 text-[11px] text-slate-400 dark:text-slate-500">
-                  <RotateCw className="h-3 w-3" />
-                  <span>Tap or press Space to flip</span>
-                </span>
-              </button>
-
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFlipped(false);
-                      setShowHint(false);
-                      setCardIndex((i) => (i - 1 + orderedCards.length) % orderedCards.length);
-                    }}
-                    aria-label="Previous card"
-                    className="rounded-lg border border-slate-200 p-2 text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-                  >
-                    <ChevronLeft className="h-4 w-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFlipped(false);
-                      setShowHint(false);
-                      setCardIndex((i) => (i + 1) % orderedCards.length);
-                    }}
-                    aria-label="Next card"
-                    className="rounded-lg border border-slate-200 p-2 text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-                  >
-                    <ChevronRight className="h-4 w-4" />
-                  </button>
-                  {activeCard.hint && !flipped && (
-                    <button
-                      type="button"
-                      onClick={() => setShowHint((s) => !s)}
-                      className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-                    >
-                      {showHint ? 'Hide hint' : 'Hint'}
-                    </button>
-                  )}
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Front (question or term)
+                  </label>
+                  <textarea
+                    autoFocus
+                    rows={2}
+                    required
+                    maxLength={320}
+                    value={front}
+                    onChange={(e) => setFront(e.target.value)}
+                    placeholder="e.g. What is the derivative of ln(x)?"
+                    className="w-full resize-none rounded-xl border border-slate-200 bg-slate-50/60 px-3.5 py-2.5 text-sm text-slate-900 focus:border-cobalt-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Back (answer)
+                  </label>
+                  <textarea
+                    rows={3}
+                    required
+                    maxLength={500}
+                    value={back}
+                    onChange={(e) => setBack(e.target.value)}
+                    placeholder="e.g. 1 / x (for x > 0)"
+                    className="w-full resize-none rounded-xl border border-slate-200 bg-slate-50/60 px-3.5 py-2.5 text-sm text-slate-900 focus:border-cobalt-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  />
+                </div>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <input
+                    type="text"
+                    maxLength={140}
+                    value={hint}
+                    onChange={(e) => setHint(e.target.value)}
+                    placeholder="Hint (optional)"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50/60 px-3 py-2 text-xs text-slate-900 focus:border-cobalt-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  />
+                  <input
+                    type="text"
+                    maxLength={32}
+                    value={tag}
+                    onChange={(e) => setTag(e.target.value)}
+                    placeholder="Topic tag (optional)"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50/60 px-3 py-2 text-xs text-slate-900 focus:border-cobalt-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={!front.trim() || !back.trim()}
+                  className="w-full rounded-xl bg-cobalt-600 px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-cobalt-700 disabled:opacity-45"
+                >
+                  Save to shared deck
+                </button>
+              </form>
+            ) : activeCard ? (
+              <div className="w-full max-w-xl space-y-5">
+                {/* Quiet card progress metadata */}
+                <div className="flex items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono font-semibold tabular-nums text-slate-800 dark:text-slate-200">
+                      {String(cardIndex + 1).padStart(2, '0')} / {String(visibleCards.length).padStart(2, '0')}
+                    </span>
+                    <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">
+                      ·
+                    </span>
+                    <span className="font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+                      {masteryPct}% mastered
+                    </span>
+                  </div>
+                  <span className="truncate">
+                    {activeCard.tag ? `${activeCard.tag} · ` : ''}Added by @{activeCard.authorUsername}
+                  </span>
                 </div>
 
-                <div className="flex items-center gap-2">
+                {/* Layered physical index-card stack */}
+                <div className="relative pt-1">
+                  {visibleCards.length > 2 && (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-5 -bottom-3 h-full rounded-2xl border border-slate-200/80 bg-white/70 dark:border-slate-800/80 dark:bg-[#0D1321]/55"
+                    />
+                  )}
+                  {visibleCards.length > 1 && (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-2.5 -bottom-1.5 h-full rounded-2xl border border-slate-200 bg-white/90 dark:border-slate-800 dark:bg-[#0D1321]/80"
+                    />
+                  )}
+
                   <button
                     type="button"
-                    onClick={() => toggleMastered(activeCard.id)}
-                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
-                      masteredIds.has(activeCard.id)
-                        ? 'border-emerald-600 bg-emerald-50 text-emerald-700 dark:border-emerald-500 dark:bg-emerald-950/40 dark:text-emerald-300'
-                        : 'border-slate-200 text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800'
+                    onClick={() => setFlipped((f) => !f)}
+                    className={`group relative flex min-h-[270px] w-full flex-col justify-between rounded-2xl border bg-white text-left transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-cobalt-500 sm:min-h-[300px] dark:bg-[#0D1321] ${
+                      flipped
+                        ? 'border-cobalt-300 shadow-[0_14px_32px_-20px_rgba(37,99,235,0.28)] dark:border-cobalt-700/80'
+                        : 'border-slate-200/95 shadow-[0_12px_28px_-20px_rgba(15,23,42,0.18)] hover:border-slate-300 dark:border-slate-800 dark:hover:border-slate-700'
                     }`}
                   >
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                    <span>{masteredIds.has(activeCard.id) ? 'Mastered' : 'Mark mastered'}</span>
+                    {/* Subtle index-card header rule */}
+                    <div className="flex w-full items-center justify-between gap-2 border-b border-slate-100 px-6 py-3 dark:border-slate-800/80">
+                      <span
+                        className={`text-[11px] font-semibold tracking-wider uppercase ${
+                          flipped
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : 'text-cobalt-700 dark:text-cobalt-400'
+                        }`}
+                      >
+                        {flipped ? 'Answer' : 'Question'}
+                      </span>
+                      {masteredIds.has(activeCard.id) ? (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                          <Check className="h-3.5 w-3.5" />
+                          Mastered
+                        </span>
+                      ) : (
+                        <span className="text-[11px] text-slate-400 dark:text-slate-500">
+                          {activeCard.tag || 'Shared card'}
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Card body */}
+                    <div className="flex flex-1 flex-col items-center justify-center px-6 py-8 text-center sm:px-10">
+                      <p
+                        className={`${cardTextFont} text-xl leading-relaxed font-semibold text-slate-900 sm:text-2xl dark:text-white`}
+                      >
+                        {flipped ? activeCard.back : activeCard.front}
+                      </p>
+                      {!flipped && activeCard.hint && showHint && (
+                        <p className="mt-4 max-w-md rounded-xl border border-amber-200/80 bg-amber-50/70 px-3.5 py-2 text-xs leading-relaxed text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
+                          <span className="font-semibold">Hint:</span> {activeCard.hint}
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Footer flip cue */}
+                    <div className="flex w-full items-center justify-center border-t border-slate-100/80 px-6 py-2.5 text-[11px] text-slate-400 transition-colors group-hover:text-slate-600 dark:border-slate-800/60 dark:text-slate-500 dark:group-hover:text-slate-300">
+                      <span className="inline-flex items-center gap-1.5">
+                        <RotateCw className="h-3 w-3" />
+                        <span>{flipped ? 'Flip back to question' : 'Click card or press Space to reveal answer'}</span>
+                      </span>
+                    </div>
                   </button>
-                  {(isStaff || activeCard.authorUid === currentUid) && (
+                </div>
+
+                {/* Action Bar */}
+                <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2">
+                  <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => onDeleteCard(activeCard.id)}
-                      title="Delete card"
-                      className="rounded-lg p-2 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
+                      onClick={() => {
+                        setFlipped(false);
+                        setShowHint(false);
+                        setCardIndex((i) => (i - 1 + visibleCards.length) % visibleCards.length);
+                      }}
+                      aria-label="Previous card"
+                      className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-[#0D1321] dark:text-slate-200 dark:hover:bg-slate-800"
                     >
-                      <Trash2 className="h-4 w-4" />
+                      <ChevronLeft className="h-4 w-4" />
                     </button>
-                  )}
+                    <button
+                      type="button"
+                      onClick={() => setFlipped((f) => !f)}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-[#0D1321] dark:text-slate-200 dark:hover:bg-slate-800"
+                    >
+                      <RotateCw className="h-3.5 w-3.5" />
+                      <span>Flip</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFlipped(false);
+                        setShowHint(false);
+                        setCardIndex((i) => (i + 1) % visibleCards.length);
+                      }}
+                      aria-label="Next card"
+                      className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-[#0D1321] dark:text-slate-200 dark:hover:bg-slate-800"
+                    >
+                      <ChevronRight className="h-4 w-4" />
+                    </button>
+                    {activeCard.hint && !flipped && (
+                      <button
+                        type="button"
+                        onClick={() => setShowHint((s) => !s)}
+                        className={`inline-flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition-colors ${
+                          showHint
+                            ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200'
+                            : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#0D1321] dark:text-slate-300 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <Lightbulb className="h-3.5 w-3.5" />
+                        <span>{showHint ? 'Hide hint' : 'Hint'}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => toggleMastered(activeCard.id)}
+                      className={`inline-flex h-9 items-center gap-1.5 rounded-xl border px-3.5 text-xs font-semibold transition-colors ${
+                        masteredIds.has(activeCard.id)
+                          ? 'border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700 dark:border-emerald-500 dark:bg-emerald-600'
+                          : 'border-slate-200 bg-white text-slate-800 hover:border-emerald-300 hover:bg-emerald-50/70 hover:text-emerald-800 dark:border-slate-700 dark:bg-[#0D1321] dark:text-slate-100 dark:hover:border-emerald-700 dark:hover:bg-emerald-950/40'
+                      }`}
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      <span>{masteredIds.has(activeCard.id) ? 'Mastered' : 'Got it'}</span>
+                    </button>
+                    {(isStaff || activeCard.authorUid === currentUid) && (
+                      <button
+                        type="button"
+                        onClick={() => onDeleteCard(activeCard.id)}
+                        title="Delete card"
+                        aria-label="Delete card"
+                        className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-transparent text-slate-400 transition-colors hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 dark:hover:border-rose-900 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
                 </div>
+
+                {/* Quiet keyboard shortcut hint */}
+                <p className="hidden text-center text-[11px] text-slate-400 sm:block dark:text-slate-500">
+                  Shortcuts: <span className="font-mono text-slate-600 dark:text-slate-300">Space</span> flip
+                  {' · '}
+                  <span className="font-mono text-slate-600 dark:text-slate-300">← →</span> switch card
+                  {' · '}
+                  <span className="font-mono text-slate-600 dark:text-slate-300">M</span> mark mastered
+                  {activeCard.hint ? (
+                    <>
+                      {' · '}
+                      <span className="font-mono text-slate-600 dark:text-slate-300">H</span> hint
+                    </>
+                  ) : null}
+                </p>
               </div>
-            </div>
-          ) : (
-            <div className="max-w-xs text-center">
-              <Layers className="mx-auto mb-2 h-8 w-8 text-slate-300 dark:text-slate-700" />
-              <p className="font-display text-sm font-semibold text-slate-800 dark:text-slate-100">
-                No flashcards yet
-              </p>
-              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                Build a quick revision deck together — everyone sees new cards live.
-              </p>
-              <button
-                type="button"
-                onClick={() => setComposerOpen(true)}
-                className="mt-3 inline-flex items-center gap-1 rounded-lg bg-cobalt-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-cobalt-700"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>Add first card</span>
-              </button>
-            </div>
+            ) : orderedCards.length > 0 ? (
+              <div className="max-w-xs rounded-2xl border border-slate-200 bg-white p-6 text-center dark:border-slate-800 dark:bg-[#0D1321]">
+                <CheckCircle2 className="mx-auto mb-2 h-8 w-8 text-emerald-500" />
+                <p className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+                  {deckFilter === 'review' ? 'All cards mastered!' : 'No mastered cards yet'}
+                </p>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  {deckFilter === 'review'
+                    ? 'Nice work — switch back to all cards to review again.'
+                    : 'Press M or click Got it on cards you know well.'}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setDeckFilter('all')}
+                  className="mt-3 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  Show all cards
+                </button>
+              </div>
+            ) : (
+              <div className="max-w-sm rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-xs dark:border-slate-800 dark:bg-[#0D1321]">
+                <div className="mx-auto mb-3 inline-flex h-11 w-11 items-center justify-center rounded-xl bg-cobalt-50 text-cobalt-600 dark:bg-cobalt-950/60 dark:text-cobalt-400">
+                  <Layers className="h-5 w-5" />
+                </div>
+                <p className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                  Start the shared deck
+                </p>
+                <p className="mt-1.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                  Add key terms, formulas, or exam questions — everyone in the room gets every new
+                  card live.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setComposerOpen(true)}
+                  className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-cobalt-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-cobalt-700"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Add first card</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Scannable Deck Index Rail (right column on xl+, compact strip below on md/lg) */}
+          {orderedCards.length > 0 && !composerOpen && (
+            <aside
+              aria-label="Deck cards"
+              className="flex shrink-0 flex-col border-t border-slate-200/90 bg-white/90 xl:w-[248px] xl:border-t-0 xl:border-l dark:border-slate-800 dark:bg-[#0D1321]/90"
+            >
+              <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-slate-100 dark:border-slate-800/80">
+                <span className="text-[11px] font-semibold tracking-wide text-slate-600 uppercase dark:text-slate-300">
+                  Cards in deck
+                </span>
+                <span className="font-mono text-[11px] tabular-nums text-slate-400">
+                  {masteredCount}/{orderedCards.length}
+                </span>
+              </div>
+              <ul className="flex gap-2 overflow-x-auto p-2.5 xl:flex-1 xl:flex-col xl:gap-1 xl:overflow-x-hidden xl:overflow-y-auto">
+                {visibleCards.map((card, idx) => {
+                  const isActive = idx === cardIndex;
+                  const isMastered = masteredIds.has(card.id);
+                  return (
+                    <li key={card.id} className="w-44 shrink-0 xl:w-full">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCardIndex(idx);
+                          setFlipped(false);
+                          setShowHint(false);
+                        }}
+                        className={`flex w-full items-start gap-2 rounded-xl border px-2.5 py-2 text-left transition-colors ${
+                          isActive
+                            ? 'border-cobalt-300 bg-cobalt-50/80 text-slate-950 dark:border-cobalt-700 dark:bg-cobalt-950/45 dark:text-white'
+                            : 'border-transparent hover:bg-slate-100/80 text-slate-700 dark:text-slate-300 dark:hover:bg-slate-800/60'
+                        }`}
+                      >
+                        <span
+                          className={`mt-0.5 font-mono text-[10px] font-semibold tabular-nums ${
+                            isActive
+                              ? 'text-cobalt-700 dark:text-cobalt-400'
+                              : 'text-slate-400 dark:text-slate-500'
+                          }`}
+                        >
+                          {String(idx + 1).padStart(2, '0')}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-xs font-medium leading-snug">
+                            {card.front}
+                          </span>
+                          <span className="mt-0.5 block truncate text-[10px] text-slate-400 dark:text-slate-500">
+                            @{card.authorUsername}
+                            {card.tag ? ` · ${card.tag}` : ''}
+                          </span>
+                        </span>
+                        {isMastered && (
+                          <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                        )}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </aside>
           )}
         </div>
       </section>

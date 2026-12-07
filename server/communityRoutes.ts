@@ -138,6 +138,37 @@ export function createCommunitiesRouter() {
   });
 
   /**
+   * GET /api/communities/public-top
+   * Public read-only list of top active public communities ranked by member count (no PII).
+   */
+  router.get('/public-top', (req, res) => {
+    const rawLimit = Number(req.query.limit ?? 6);
+    const limit = Number.isFinite(rawLimit) ? Math.min(12, Math.max(1, Math.floor(rawLimit))) : 6;
+    const { items } = communityStore.listCommunities('', {
+      tab: 'popular',
+      limit: 40,
+      offset: 0,
+    });
+    const publicTop = items
+      .filter((c) => c.privacy === 'public')
+      .sort((a, b) => b.memberCount - a.memberCount || b.postCount - a.postCount || a.name.localeCompare(b.name))
+      .slice(0, limit)
+      .map((c) => ({
+        id: c.id,
+        name: c.name,
+        username: c.username,
+        description: c.description,
+        category: c.category,
+        avatarUrl: c.avatarUrl ?? null,
+        memberCount: c.memberCount,
+        postCount: c.postCount,
+      }));
+
+    res.setHeader('Cache-Control', 'public, max-age=30');
+    res.json({ items: publicTop });
+  });
+
+  /**
    * GET /api/communities
    * Paginated discovery with real filtering, search, interest recommendations, and My Communities.
    */
