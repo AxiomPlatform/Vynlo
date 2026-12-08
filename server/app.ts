@@ -28,6 +28,11 @@ export function createApiApp(): Express {
     next();
   });
 
+  // Lightweight health endpoint for verifying live API routing
+  app.get('/api/health', (_req, res) => {
+    res.status(200).json({ ok: true, runtime: process.env.VERCEL ? 'vercel' : 'node' });
+  });
+
   // Trusted backend APIs (no wildcard CORS)
   app.use('/api/communities', createCommunitiesRouter());
   app.use('/api/mod', createModRouter());

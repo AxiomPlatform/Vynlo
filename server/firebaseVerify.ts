@@ -5,7 +5,7 @@ import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import type { ModeratorRole } from '../src/lib/modPermissions.ts';
 
 export const FIREBASE_PROJECT_ID =
-  (process.env.FIREBASE_PROJECT_ID || 'vynloacc').trim();
+  (process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || 'vynloacc').trim();
 
 export const BOOTSTRAP_OWNER_EMAIL = (
   process.env.VYNLO_OWNER_EMAIL || 'abdirahmanxprog@gmail.com'
