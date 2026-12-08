@@ -1476,12 +1476,12 @@ service cloud.firestore {
     // -------------------------------------------------------------------------
     match /communities/{communityId} {
       allow get: if isValidId(communityId) && (
-        resource.data.privacy == 'public'
-        || isVerifiedUser()
+        isVerifiedUser()
+        || (resource != null && resource.data.privacy == 'public')
       );
       allow list: if request.query.limit <= 100 && (
-        resource.data.privacy == 'public'
-        || isVerifiedUser()
+        isVerifiedUser()
+        || resource.data.privacy == 'public'
       );
 
       allow create: if isVerifiedUser()
@@ -1634,7 +1634,9 @@ service cloud.firestore {
       }
 
       match /reports/{reportId} {
-        allow get, list: if isVerifiedUser() && isValidId(communityId)
+        allow get: if isVerifiedUser() && isValidId(communityId) && isValidId(reportId)
+          && isCommunityStaff(communityId, request.auth.uid);
+        allow list: if isVerifiedUser() && isValidId(communityId)
           && isCommunityStaff(communityId, request.auth.uid) && request.query.limit <= 100;
         allow create: if isVerifiedUser() && isValidId(communityId) && isValidId(reportId)
           && incoming().reporterUid == request.auth.uid && incoming().status == 'open';
@@ -1644,7 +1646,9 @@ service cloud.firestore {
       }
 
       match /warnings/{warningId} {
-        allow get, list: if isVerifiedUser() && isValidId(communityId)
+        allow get: if isVerifiedUser() && isValidId(communityId) && isValidId(warningId)
+          && (isCommunityStaff(communityId, request.auth.uid) || (resource != null && resource.data.targetUid == request.auth.uid));
+        allow list: if isVerifiedUser() && isValidId(communityId)
           && (isCommunityStaff(communityId, request.auth.uid) || resource.data.targetUid == request.auth.uid)
           && request.query.limit <= 100;
         allow create: if isVerifiedUser() && isValidId(communityId) && isValidId(warningId)
@@ -1659,12 +1663,12 @@ service cloud.firestore {
     // -------------------------------------------------------------------------
     match /studyRooms/{roomId} {
       allow get: if isValidId(roomId) && (
-        resource.data.visibility == 'public'
-        || isVerifiedUser()
+        isVerifiedUser()
+        || (resource != null && resource.data.visibility == 'public')
       );
       allow list: if request.query.limit <= 100 && (
-        resource.data.visibility == 'public'
-        || isVerifiedUser()
+        isVerifiedUser()
+        || resource.data.visibility == 'public'
       );
       allow create: if isVerifiedUser()
         && isValidId(roomId)
