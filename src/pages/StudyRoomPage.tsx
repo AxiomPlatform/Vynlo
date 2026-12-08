@@ -49,12 +49,11 @@ import { AmbientAudioEngine, type AmbientChannelId } from '../lib/ambientAudio';
 import {
   endStudyRoomEarly,
   fetchStudyRoomAccess,
-  fetchStudyRoomSnapshotHttp,
   formatCountdown,
-  getStudyWebSocketUrl,
   joinStudyRoomHttp,
   leaveStudyRoomHttp,
   sendStudyRoomActionHttp,
+  subscribeStudyRoomSnapshot,
 } from '../lib/studyGroupApi';
 import {
   FOCUS_STATUS_META,
@@ -190,11 +189,12 @@ export function StudyRoomPage() {
   const chimeEnabledRef = useRef(true);
   chimeEnabledRef.current = chimeEnabled;
 
-  // WebSocket + HTTP fallback refs
+  // Real-time Firestore room sync refs
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
-  const httpFallbackRef = useRef(false);
+  const httpFallbackRef = useRef(true);
   const httpPollTimerRef = useRef<number | null>(null);
+  const firestoreUnsubRef = useRef<(() => void) | null>(null);
   const httpInviteCodeRef = useRef<string | undefined>(undefined);
   const unmountedRef = useRef(false);
   const connectModeRef = useRef<'join' | 'knock' | null>(null);
@@ -237,6 +237,10 @@ export function StudyRoomPage() {
       unmountedRef.current = true;
       if (reconnectTimerRef.current !== null) window.clearTimeout(reconnectTimerRef.current);
       if (httpPollTimerRef.current !== null) window.clearInterval(httpPollTimerRef.current);
+      if (firestoreUnsubRef.current) {
+        firestoreUnsubRef.current();
+        firestoreUnsubRef.current = null;
+      }
       if (httpFallbackRef.current && roomId) {
         httpFallbackRef.current = false;
         void leaveStudyRoomHttp(roomId);
@@ -681,6 +685,11 @@ export function StudyRoomPage() {
         httpPollTimerRef.current = null;
       }
 
+      if (firestoreUnsubRef.current) {
+        firestoreUnsubRef.current();
+        firestoreUnsubRef.current = null;
+      }
+
       try {
         const res = await joinStudyRoomHttp(roomId, {
           mode,
@@ -706,35 +715,32 @@ export function StudyRoomPage() {
         setReconnecting(false);
         handleServerEvent(res as unknown as Record<string, unknown>);
 
-        httpPollTimerRef.current = window.setInterval(() => {
+        firestoreUnsubRef.current = subscribeStudyRoomSnapshot(roomId, (snapRes) => {
           if (unmountedRef.current || !httpFallbackRef.current) return;
-          if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-          void fetchStudyRoomSnapshotHttp(roomId, httpInviteCodeRef.current).then((pollRes) => {
-            if (unmountedRef.current || !httpFallbackRef.current) return;
-            if (pollRes.type === 'room:init') {
-              const snap = pollRes.snapshot;
-              if (typeof snap.serverNow === 'number') {
-                clockOffsetRef.current = snap.serverNow - Date.now();
-                setNowMs(snap.serverNow);
-              }
-              setSnapshot(snap);
-              setGate({ kind: 'ready' });
-              setWsConnected(true);
-              setReconnecting(false);
-              if (snap.status === 'archived' && httpPollTimerRef.current !== null) {
-                window.clearInterval(httpPollTimerRef.current);
-                httpPollTimerRef.current = null;
-              }
-            } else if (pollRes.type === 'room:kicked' || pollRes.type === 'knock:declined') {
-              httpFallbackRef.current = false;
-              if (httpPollTimerRef.current !== null) {
-                window.clearInterval(httpPollTimerRef.current);
-                httpPollTimerRef.current = null;
-              }
-              handleServerEvent(pollRes as unknown as Record<string, unknown>);
+          if (snapRes.type === 'room:init') {
+            const snap = snapRes.snapshot;
+            if (typeof snap.serverNow === 'number') {
+              clockOffsetRef.current = snap.serverNow - Date.now();
+              setNowMs(snap.serverNow);
             }
-          });
-        }, 3000);
+            setSnapshot(snap);
+            setGate({ kind: 'ready' });
+            setWsConnected(true);
+            setReconnecting(false);
+            if (snap.warningSent && snap.status === 'live') {
+              setWarningMessage(
+                'Less than 5 minutes remaining before this study group auto-archives into a read-only recap.',
+              );
+            }
+          } else if (snapRes.type === 'room:kicked' || snapRes.type === 'knock:declined') {
+            httpFallbackRef.current = false;
+            if (firestoreUnsubRef.current) {
+              firestoreUnsubRef.current();
+              firestoreUnsubRef.current = null;
+            }
+            handleServerEvent(snapRes as unknown as Record<string, unknown>);
+          }
+        });
       } catch (err) {
         if (unmountedRef.current) return;
         httpFallbackRef.current = false;
@@ -771,82 +777,9 @@ export function StudyRoomPage() {
         wsRef.current = null;
       }
 
-      if (httpFallbackRef.current) {
-        await startHttpFallback(mode, code, note);
-        return;
-      }
-
-      let idToken: string;
-      try {
-        idToken = await user.getIdToken();
-      } catch {
-        setGate({
-          kind: 'error',
-          title: 'Sign-in error',
-          message: 'Could not refresh your sign-in token. Please reload.',
-        });
-        return;
-      }
-
-      if (unmountedRef.current) return;
-
-      let openedOnce = false;
-      let ws: WebSocket;
-      try {
-        ws = new WebSocket(getStudyWebSocketUrl());
-      } catch {
-        void startHttpFallback(mode, code, note);
-        return;
-      }
-      wsRef.current = ws;
-
-      ws.onopen = () => {
-        openedOnce = true;
-        setWsConnected(true);
-        ws.send(
-          JSON.stringify({
-            type: mode === 'knock' ? 'auth:knock' : 'auth:join',
-            idToken,
-            roomId,
-            inviteCode: code || undefined,
-            note: note || undefined,
-            profile: buildClientProfile(),
-          }),
-        );
-      };
-
-      ws.onmessage = (event) => {
-        try {
-          const parsed = JSON.parse(String(event.data)) as Record<string, unknown>;
-          handleServerEvent(parsed);
-        } catch {
-          // ignore malformed frames
-        }
-      };
-
-      ws.onclose = (evt) => {
-        if (unmountedRef.current) return;
-        // If WebSocket handshake itself never opened (e.g. serverless hosts like Vercel),
-        // seamlessly fall back to HTTP room sync instead of looping forever.
-        if (!openedOnce && evt.code !== 1000) {
-          wsRef.current = null;
-          void startHttpFallback(mode, code, note);
-          return;
-        }
-        setWsConnected(false);
-        // Do not auto-reconnect on intentional close or explicit rejection codes (4001–4004)
-        if (evt.code === 1000 || (evt.code >= 4001 && evt.code <= 4004)) {
-          return;
-        }
-        if (connectModeRef.current === 'join') {
-          setReconnecting(true);
-          reconnectTimerRef.current = window.setTimeout(() => {
-            void openWebSocket('join', code);
-          }, 2200);
-        }
-      };
+      await startHttpFallback(mode, code, note);
     },
-    [buildClientProfile, handleServerEvent, roomId, startHttpFallback, user],
+    [roomId, startHttpFallback, user],
   );
 
   // Initial access check

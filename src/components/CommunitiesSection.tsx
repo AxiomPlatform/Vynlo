@@ -17,18 +17,11 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import type { ModalContext } from '../data/mockData';
+import {
+  fetchPublicTopCommunitiesApi,
+  type PublicCommunityCard,
+} from '../lib/communityApi';
 import { COMMUNITY_CATEGORY_MAP, type CommunityCategoryId } from '../lib/communityTypes';
-
-type PublicCommunityCard = {
-  id: string;
-  name: string;
-  username: string;
-  description: string;
-  category: CommunityCategoryId;
-  avatarUrl: string | null;
-  memberCount: number;
-  postCount: number;
-};
 
 type CommunitiesSectionProps = {
   onOpenModal?: (ctx: ModalContext) => void;
@@ -66,11 +59,10 @@ export function CommunitiesSection(_props: CommunitiesSectionProps) {
 
   useEffect(() => {
     let active = true;
-    fetch('/api/communities/public-top?limit=6')
-      .then((res) => (res.ok ? res.json() : { items: [] }))
-      .then((data: { items?: PublicCommunityCard[] }) => {
+    fetchPublicTopCommunitiesApi(6)
+      .then((items) => {
         if (active) {
-          setCommunities(Array.isArray(data.items) ? data.items : []);
+          setCommunities(items);
           setLoaded(true);
         }
       })

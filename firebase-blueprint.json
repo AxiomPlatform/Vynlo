@@ -222,6 +222,167 @@
         "status",
         "createdAt"
       ]
+    },
+    "Community": {
+      "title": "Community",
+      "description": "Student-created topic community with channels, rules, custom roles, and moderation settings.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 3, "maxLength": 60 },
+        "username": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-z0-9\\-]{3,32}$" },
+        "description": { "type": "string", "minLength": 10, "maxLength": 600 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "privacy": { "type": "string", "enum": ["public", "private"] },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["active", "deleted"] },
+        "memberCount": { "type": "integer" },
+        "postCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "username", "description", "category", "privacy", "ownerId", "status", "memberCount", "postCount", "createdAt", "updatedAt"]
+    },
+    "CommunityUsernameReservation": {
+      "title": "CommunityUsernameReservation",
+      "description": "Unique lowercase community username lock preventing duplicate /c/<slug> routes.",
+      "type": "object",
+      "properties": {
+        "communityId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "username": { "type": "string", "minLength": 3, "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["communityId", "ownerId", "username", "createdAt"]
+    },
+    "CommunityMember": {
+      "title": "CommunityMember",
+      "description": "Membership record scoped to a single community.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "username": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "role": { "type": "string", "enum": ["owner", "admin", "moderator", "member"] },
+        "status": { "type": "string", "enum": ["approved", "banned", "removed"] },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "role", "status", "joinedAt"]
+    },
+    "CommunityJoinRequest": {
+      "title": "CommunityJoinRequest",
+      "description": "Pending, approved, or rejected join request for a private community.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "username": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "requestedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "status", "requestedAt"]
+    },
+    "CommunityPost": {
+      "title": "CommunityPost",
+      "description": "Discussion, question, poll, or resource posted inside a community.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "communityId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "type": { "type": "string", "enum": ["general", "question", "poll", "resource"] },
+        "content": { "type": "string", "minLength": 1, "maxLength": 3000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "communityId", "authorId", "type", "content", "createdAt"]
+    },
+    "CommunityComment": {
+      "title": "CommunityComment",
+      "description": "Comment reply inside a community post.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "postId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "postId", "authorId", "content", "createdAt"]
+    },
+    "CommunityReport": {
+      "title": "CommunityReport",
+      "description": "In-community moderation report visible to community staff.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "reporterUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "status": { "type": "string", "enum": ["open", "resolved", "dismissed", "escalated"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "reporterUid", "status", "createdAt"]
+    },
+    "CommunityWarning": {
+      "title": "CommunityWarning",
+      "description": "In-community moderator warning issued to a member.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "targetUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "issuedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "targetUid", "issuedByUid", "reason", "createdAt"]
+    },
+    "StudyRoom": {
+      "title": "StudyRoom",
+      "description": "Collaborative temporary student study group with shared notes, tasks, flashcards, polls, whiteboard, chat, Pomodoro, and archived recap.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "hostUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "visibility": { "type": "string", "enum": ["public", "private"] },
+        "status": { "type": "string", "enum": ["live", "archived"] },
+        "inviteCode": { "type": "string", "minLength": 4, "maxLength": 16 }
+      },
+      "required": ["id", "title", "subject", "hostUid", "visibility", "status", "inviteCode"]
+    },
+    "UserNotification": {
+      "title": "UserNotification",
+      "description": "Per-user durable notification record stored under /users/{userId}/notifications.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "recipientId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "type": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "isRead": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "recipientId", "actorId", "type", "title", "message", "isRead", "createdAt"]
+    },
+    "UserCosmetics": {
+      "title": "UserCosmetics",
+      "description": "Publicly visible profile cosmetics (avatar frame, bio style, profile animation).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "updatedAt"]
+    },
+    "UserShowcase": {
+      "title": "UserShowcase",
+      "description": "Customizable student profile showcase with badges, themes, images, achievements, and privacy rules.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "enabled": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "enabled", "updatedAt"]
     }
   },
   "firestore": {
@@ -231,11 +392,15 @@
     },
     "/users/{userId}/private/{docId}": {
       "schema": { "$ref": "#/entities/PrivateAccountSettings" },
-      "description": "Strictly owner-only private account settings and onboarding completion state (docId is 'account')."
+      "description": "Strictly owner-only private account settings and notification preferences (docId 'account' or 'notificationPrefs')."
     },
     "/users/{userId}/savedPosts/{postId}": {
       "schema": { "$ref": "#/entities/SavedPost" },
       "description": "Strictly owner-only saved post bookmarks."
+    },
+    "/users/{userId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/UserNotification" },
+      "description": "Durable per-user notification feed."
     },
     "/usernames/{usernameLower}": {
       "schema": { "$ref": "#/entities/UsernameReservation" },
@@ -256,6 +421,50 @@
     "/reports/{reportId}": {
       "schema": { "$ref": "#/entities/Report" },
       "description": "Write-only private safety reports (docId == targetType_targetId_reporterId)."
+    },
+    "/communities/{communityId}": {
+      "schema": { "$ref": "#/entities/Community" },
+      "description": "Student communities (public and private)."
+    },
+    "/communityUsernames/{usernameLower}": {
+      "schema": { "$ref": "#/entities/CommunityUsernameReservation" },
+      "description": "Case-insensitive community username uniqueness locks."
+    },
+    "/communities/{communityId}/members/{userId}": {
+      "schema": { "$ref": "#/entities/CommunityMember" },
+      "description": "Community-scoped memberships and roles."
+    },
+    "/communities/{communityId}/joinRequests/{userId}": {
+      "schema": { "$ref": "#/entities/CommunityJoinRequest" },
+      "description": "Join requests for private communities."
+    },
+    "/communities/{communityId}/posts/{postId}": {
+      "schema": { "$ref": "#/entities/CommunityPost" },
+      "description": "Posts inside a community."
+    },
+    "/communities/{communityId}/posts/{postId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/CommunityComment" },
+      "description": "Comments inside a community post."
+    },
+    "/communities/{communityId}/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/CommunityReport" },
+      "description": "In-community moderation reports."
+    },
+    "/communities/{communityId}/warnings/{warningId}": {
+      "schema": { "$ref": "#/entities/CommunityWarning" },
+      "description": "In-community member warnings."
+    },
+    "/studyRooms/{roomId}": {
+      "schema": { "$ref": "#/entities/StudyRoom" },
+      "description": "Collaborative temporary student study rooms and archived read-only recaps."
+    },
+    "/userCosmetics/{userId}": {
+      "schema": { "$ref": "#/entities/UserCosmetics" },
+      "description": "Public student profile cosmetics."
+    },
+    "/userShowcases/{userId}": {
+      "schema": { "$ref": "#/entities/UserShowcase" },
+      "description": "Student profile showcases."
     }
   }
 }

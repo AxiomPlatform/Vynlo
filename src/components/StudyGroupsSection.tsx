@@ -3,19 +3,10 @@ import { Link } from 'react-router-dom';
 import { ArrowUpRight, Clock, Plus, TimerOff, Users } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { formatCountdown, type ModalContext } from '../data/mockData';
-
-type PublicLiveStudyRoom = {
-  id: string;
-  title: string;
-  subject: string;
-  goal: string;
-  hostUsername: string;
-  onlineCount: number;
-  capacity: number;
-  durationMinutes: number;
-  expiresAt: string;
-  createdAt: string;
-};
+import {
+  fetchPublicLiveStudyRooms,
+  type PublicLiveStudyRoom,
+} from '../lib/studyGroupApi';
 
 type StudyGroupsSectionProps = {
   elapsedSeconds: number;
@@ -30,11 +21,10 @@ export function StudyGroupsSection({ elapsedSeconds }: StudyGroupsSectionProps) 
   useEffect(() => {
     let active = true;
     const load = () => {
-      fetch('/api/study-groups/public-live?limit=3')
-        .then((res) => (res.ok ? res.json() : { items: [] }))
-        .then((data: { items?: PublicLiveStudyRoom[] }) => {
+      fetchPublicLiveStudyRooms(3)
+        .then((items) => {
           if (active) {
-            setRooms(Array.isArray(data.items) ? data.items : []);
+            setRooms(items);
             setLoaded(true);
           }
         })

@@ -1,4 +1,6 @@
-import { auth } from './firebase';
+import { collection, doc, getDocs, limit, query, setDoc } from 'firebase/firestore';
+import { auth, db } from './firebase';
+import { formatFirestoreError, stripUndefined } from './firestoreHelpers';
 import type { AppThemeId, ProfileAnimationId, ThemeVisibility } from './appThemes';
 import type { BioStyleId, ProfileFrameId } from './profileCosmetics';
 
@@ -53,13 +55,59 @@ async function getRequiredAuthHeader(): Promise<Record<string, string>> {
   return { Authorization: `Bearer ${token}` };
 }
 
+async function fetchFirestorePublicCosmetics(): Promise<Record<string, PublicUserCosmetics>> {
+  try {
+    const snap = await getDocs(query(collection(db, 'userCosmetics'), limit(200)));
+    const map: Record<string, PublicUserCosmetics> = {};
+    snap.forEach((docSnap) => {
+      const data = docSnap.data() as Partial<PublicUserCosmetics>;
+      const uid = typeof data.uid === 'string' ? data.uid : docSnap.id;
+      const entry: PublicUserCosmetics = stripUndefined({
+        uid,
+        usernameLower: typeof data.usernameLower === 'string' ? data.usernameLower : undefined,
+        avatarFrame: data.avatarFrame,
+        bioStyle: data.bioStyle,
+        profileAnimation: data.profileAnimation,
+        updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : new Date(0).toISOString(),
+      });
+      map[uid] = entry;
+      if (entry.usernameLower) {
+        map[entry.usernameLower] = entry;
+      }
+    });
+    return map;
+  } catch {
+    return {};
+  }
+}
+
 export async function fetchThemeBootstrap(): Promise<ThemeBootstrapResponse> {
   const headers = await getOptionalAuthHeader();
-  const res = await fetch('/api/themes/bootstrap', { headers });
-  if (!res.ok) {
-    throw new Error('Could not load theme catalog state.');
-  }
-  return (await res.json()) as ThemeBootstrapResponse;
+  const [serverBootstrap, firestoreCosmetics] = await Promise.all([
+    fetch('/api/themes/bootstrap', { headers })
+      .then(async (res) => {
+        if (!res.ok) return null;
+        return (await res.json().catch(() => null)) as ThemeBootstrapResponse | null;
+      })
+      .catch(() => null),
+    fetchFirestorePublicCosmetics(),
+  ]);
+
+  const base: ThemeBootstrapResponse = serverBootstrap ?? {
+    isOwner: false,
+    unlockedThemes: [],
+    grantedThemes: [],
+    visibility: {},
+    publicCosmetics: {},
+  };
+
+  return {
+    ...base,
+    publicCosmetics: {
+      ...base.publicCosmetics,
+      ...firestoreCosmetics,
+    },
+  };
 }
 
 export async function saveMyCosmetics(payload: {
@@ -71,21 +119,46 @@ export async function saveMyCosmetics(payload: {
   cosmetics: PublicUserCosmetics;
   publicCosmetics: Record<string, PublicUserCosmetics>;
 }> {
-  const headers = await getRequiredAuthHeader();
-  const res = await fetch('/api/themes/my-cosmetics', {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...headers },
-    body: JSON.stringify(payload),
+  const user = auth.currentUser;
+  if (!user) throw new Error('You must be signed in.');
+
+  const usernameLower = payload.username
+    ? payload.username.trim().replace(/^@+/, '').toLowerCase()
+    : undefined;
+
+  const cosmetics: PublicUserCosmetics = stripUndefined({
+    uid: user.uid,
+    usernameLower: usernameLower || undefined,
+    avatarFrame: payload.avatarFrame,
+    bioStyle: payload.bioStyle,
+    profileAnimation: payload.profileAnimation,
+    updatedAt: new Date().toISOString(),
   });
-  const data = (await res.json().catch(() => ({}))) as {
-    error?: string;
-    cosmetics?: PublicUserCosmetics;
-    publicCosmetics?: Record<string, PublicUserCosmetics>;
-  };
-  if (!res.ok || !data.cosmetics || !data.publicCosmetics) {
-    throw new Error(data.error || 'Could not save profile customizations.');
+
+  try {
+    await setDoc(doc(db, 'userCosmetics', user.uid), cosmetics);
+  } catch (err) {
+    throw new Error(formatFirestoreError(err, 'Could not save profile customizations.'));
   }
-  return { cosmetics: data.cosmetics, publicCosmetics: data.publicCosmetics };
+
+  // Best-effort sync to server cache so any server-side endpoints stay warm
+  void getRequiredAuthHeader()
+    .then((headers) =>
+      fetch('/api/themes/my-cosmetics', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', ...headers },
+        body: JSON.stringify(payload),
+      }),
+    )
+    .catch(() => {});
+
+  const publicCosmetics = await fetchFirestorePublicCosmetics();
+  publicCosmetics[user.uid] = cosmetics;
+  if (cosmetics.usernameLower) {
+    publicCosmetics[cosmetics.usernameLower] = cosmetics;
+  }
+
+  return { cosmetics, publicCosmetics };
 }
 
 export async function fetchModThemeAdminState(

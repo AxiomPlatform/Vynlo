@@ -1328,5 +1328,360 @@ service cloud.firestore {
     match /passkeys/{credId} {
       allow read, write: if false;
     }
+
+    // -------------------------------------------------------------------------
+    // /users/{userId}/private/notificationPrefs — Owner-Only Notification Prefs
+    // -------------------------------------------------------------------------
+    match /users/{userId}/private/notificationPrefs {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create, update: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && incoming().uid == userId
+        && incoming().keys().size() <= 20;
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /users/{userId}/notifications/{notificationId} — Durable Notifications
+    // -------------------------------------------------------------------------
+    match /users/{userId}/notifications/{notificationId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && isValidId(notificationId) && isOwner(userId);
+      allow list: if isVerifiedUser() && isValidId(userId) && isOwner(userId) && request.query.limit <= 100;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidId(notificationId)
+        && incoming().id == notificationId
+        && incoming().recipientId == userId
+        && incoming().actorId == request.auth.uid
+        && incoming().type is string && incoming().type.size() >= 1 && incoming().type.size() <= 64
+        && incoming().title is string && incoming().title.size() >= 1 && incoming().title.size() <= 160
+        && incoming().message is string && incoming().message.size() >= 1 && incoming().message.size() <= 400
+        && incoming().isRead == false
+        && incoming().createdAt is string && incoming().createdAt.size() <= 64;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidId(notificationId)
+        && isOwner(userId)
+        && incoming().recipientId == existing().recipientId
+        && incoming().actorId == existing().actorId
+        && incoming().diff(existing()).affectedKeys().hasOnly(['isRead', 'readAt', 'dismissed', 'isDismissed', 'updatedAt']);
+
+      allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(notificationId) && isOwner(userId);
+    }
+
+    // -------------------------------------------------------------------------
+    // /userCosmetics/{userId} — Public Profile Cosmetics
+    // -------------------------------------------------------------------------
+    match /userCosmetics/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if request.query.limit <= 200;
+      allow create, update: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && incoming().uid == userId
+        && incoming().updatedAt is string && incoming().updatedAt.size() <= 64
+        && incoming().keys().hasOnly([
+          'uid',
+          'usernameLower',
+          'avatarFrame',
+          'bioStyle',
+          'profileAnimation',
+          'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser() && isValidId(userId) && isOwner(userId);
+    }
+
+    // -------------------------------------------------------------------------
+    // /userShowcases/{userId} — Student Profile Showcases
+    // -------------------------------------------------------------------------
+    match /userShowcases/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isVerifiedUser());
+      allow list: if false;
+      allow create, update: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && incoming().uid == userId
+        && incoming().enabled is bool
+        && incoming().updatedAt is string && incoming().updatedAt.size() <= 64
+        && incoming().keys().size() <= 20;
+      allow delete: if isVerifiedUser() && isValidId(userId) && isOwner(userId);
+    }
+
+    // -------------------------------------------------------------------------
+    // /communityUsernames/{usernameLower} — Unique /c/<slug> Reservation Locks
+    // -------------------------------------------------------------------------
+    function isValidCommunitySlug(slug) {
+      return slug is string && slug.size() >= 3 && slug.size() <= 32 && slug.matches('^[a-z0-9\\-]+$');
+    }
+
+    function getCommunityDoc(communityId) {
+      return get(/databases/$(database)/documents/communities/$(communityId)).data;
+    }
+
+    function getCommunityMemberDoc(communityId, uid) {
+      return get(/databases/$(database)/documents/communities/$(communityId)/members/$(uid)).data;
+    }
+
+    function hasCommunityMember(communityId, uid) {
+      return exists(/databases/$(database)/documents/communities/$(communityId)/members/$(uid));
+    }
+
+    function isCommunityApprovedMember(communityId, uid) {
+      return hasCommunityMember(communityId, uid)
+        && getCommunityMemberDoc(communityId, uid).status == 'approved';
+    }
+
+    function isCommunityStaff(communityId, uid) {
+      return isCommunityApprovedMember(communityId, uid)
+        && (
+          getCommunityMemberDoc(communityId, uid).role == 'owner'
+          || getCommunityMemberDoc(communityId, uid).role == 'admin'
+          || getCommunityMemberDoc(communityId, uid).role == 'moderator'
+        );
+    }
+
+    function isCommunityAdminOrOwner(communityId, uid) {
+      return isCommunityApprovedMember(communityId, uid)
+        && (
+          getCommunityMemberDoc(communityId, uid).role == 'owner'
+          || getCommunityMemberDoc(communityId, uid).role == 'admin'
+        );
+    }
+
+    function isCommunityOwner(communityId, uid) {
+      return exists(/databases/$(database)/documents/communities/$(communityId))
+        && getCommunityDoc(communityId).ownerId == uid;
+    }
+
+    match /communityUsernames/{usernameLower} {
+      allow get: if isValidCommunitySlug(usernameLower);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidCommunitySlug(usernameLower)
+        && incoming().ownerId == request.auth.uid
+        && incoming().username == usernameLower
+        && incoming().communityId is string && isValidId(incoming().communityId);
+      allow delete: if isVerifiedUser()
+        && isValidCommunitySlug(usernameLower)
+        && (existing().ownerId == request.auth.uid || isCommunityAdminOrOwner(existing().communityId, request.auth.uid));
+      allow update: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /communities/{communityId} — Student Communities & Scoped Subcollections
+    // -------------------------------------------------------------------------
+    match /communities/{communityId} {
+      allow get: if isValidId(communityId) && (
+        resource.data.privacy == 'public'
+        || isVerifiedUser()
+      );
+      allow list: if request.query.limit <= 100 && (
+        resource.data.privacy == 'public'
+        || isVerifiedUser()
+      );
+
+      allow create: if isVerifiedUser()
+        && isValidId(communityId)
+        && incoming().id == communityId
+        && incoming().ownerId == request.auth.uid
+        && incoming().name is string && incoming().name.size() >= 3 && incoming().name.size() <= 60
+        && isValidCommunitySlug(incoming().username)
+        && incoming().description is string && incoming().description.size() >= 10 && incoming().description.size() <= 600
+        && incoming().privacy in ['public', 'private']
+        && incoming().status == 'active'
+        && incoming().memberCount == 1;
+
+      allow update: if isVerifiedUser()
+        && isValidId(communityId)
+        && (
+          isCommunityAdminOrOwner(communityId, request.auth.uid)
+          || isCommunityOwner(communityId, request.auth.uid)
+          || (
+            // Approved members or joining/leaving users may only bump cached counters
+            incoming().diff(existing()).affectedKeys().hasOnly(['memberCount', 'postCount', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(communityId)
+        && existing().ownerId == request.auth.uid;
+
+      match /members/{memberUid} {
+        allow get: if isVerifiedUser() && isValidId(communityId) && isValidId(memberUid);
+        allow list: if isVerifiedUser() && isValidId(communityId) && request.query.limit <= 200;
+
+        allow create: if isVerifiedUser()
+          && isValidId(communityId)
+          && isValidId(memberUid)
+          && incoming().uid == memberUid
+          && (
+            // Creator bootstrapping themselves as owner
+            (memberUid == request.auth.uid && incoming().role == 'owner' && incoming().status == 'approved'
+              && getAfter(/databases/$(database)/documents/communities/$(communityId)).data.ownerId == request.auth.uid)
+            // User self-joining a public community as a regular member
+            || (memberUid == request.auth.uid && incoming().role == 'member' && incoming().status == 'approved'
+              && getCommunityDoc(communityId).privacy == 'public')
+            // Staff approving a join request
+            || isCommunityStaff(communityId, request.auth.uid)
+          );
+
+        allow update: if isVerifiedUser()
+          && isValidId(communityId)
+          && isValidId(memberUid)
+          && (
+            isCommunityStaff(communityId, request.auth.uid)
+            || isCommunityOwner(communityId, request.auth.uid)
+            || (
+              memberUid == request.auth.uid
+              && incoming().role == existing().role
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'lastVisitedAt',
+                'onboardingCompleted',
+                'onboardingCompletedAt',
+                'onboardingAnswers',
+                'selectedTags',
+                'status',
+                'username',
+                'displayName',
+                'avatarColor',
+                'avatarPreset',
+                'avatarUrl'
+              ])
+            )
+          );
+
+        allow delete: if isVerifiedUser()
+          && isValidId(communityId)
+          && isValidId(memberUid)
+          && (memberUid == request.auth.uid || isCommunityAdminOrOwner(communityId, request.auth.uid));
+      }
+
+      match /joinRequests/{requesterUid} {
+        allow get: if isVerifiedUser() && isValidId(communityId) && isValidId(requesterUid)
+          && (requesterUid == request.auth.uid || isCommunityStaff(communityId, request.auth.uid));
+        allow list: if isVerifiedUser() && isValidId(communityId)
+          && isCommunityStaff(communityId, request.auth.uid) && request.query.limit <= 100;
+        allow create: if isVerifiedUser() && isValidId(communityId) && isValidId(requesterUid)
+          && requesterUid == request.auth.uid && incoming().uid == request.auth.uid && incoming().status == 'pending';
+        allow update: if isVerifiedUser() && isValidId(communityId) && isValidId(requesterUid)
+          && isCommunityStaff(communityId, request.auth.uid);
+        allow delete: if isVerifiedUser() && isValidId(communityId) && isValidId(requesterUid)
+          && (requesterUid == request.auth.uid || isCommunityStaff(communityId, request.auth.uid));
+      }
+
+      match /posts/{postId} {
+        allow get: if isValidId(communityId) && isValidId(postId) && (
+          getCommunityDoc(communityId).privacy == 'public'
+          || (isVerifiedUser() && isCommunityApprovedMember(communityId, request.auth.uid))
+        );
+        allow list: if isVerifiedUser() && isValidId(communityId) && request.query.limit <= 100 && (
+          getCommunityDoc(communityId).privacy == 'public'
+          || isCommunityApprovedMember(communityId, request.auth.uid)
+        );
+        allow create: if isVerifiedUser()
+          && isValidId(communityId)
+          && isValidId(postId)
+          && isCommunityApprovedMember(communityId, request.auth.uid)
+          && incoming().authorId == request.auth.uid
+          && incoming().communityId == communityId
+          && incoming().content is string && incoming().content.size() >= 1 && incoming().content.size() <= 3000;
+        allow update: if isVerifiedUser()
+          && isValidId(communityId)
+          && isValidId(postId)
+          && (
+            isCommunityStaff(communityId, request.auth.uid)
+            || existing().authorId == request.auth.uid
+            || (
+              (getCommunityDoc(communityId).privacy == 'public' || isCommunityApprovedMember(communityId, request.auth.uid))
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'likedBy',
+                'savedBy',
+                'reactionCount',
+                'commentCount',
+                'poll',
+                'pollVotes',
+                'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isVerifiedUser()
+          && isValidId(communityId)
+          && isValidId(postId)
+          && (existing().authorId == request.auth.uid || isCommunityStaff(communityId, request.auth.uid));
+
+        match /comments/{commentId} {
+          allow get, list: if isVerifiedUser() && isValidId(communityId) && isValidId(postId) && (
+            getCommunityDoc(communityId).privacy == 'public'
+            || isCommunityApprovedMember(communityId, request.auth.uid)
+          );
+          allow create: if isVerifiedUser()
+            && isValidId(communityId)
+            && isValidId(postId)
+            && isValidId(commentId)
+            && isCommunityApprovedMember(communityId, request.auth.uid)
+            && incoming().authorId == request.auth.uid
+            && incoming().content is string && incoming().content.size() >= 1 && incoming().content.size() <= 1000;
+          allow update, delete: if isVerifiedUser()
+            && isValidId(communityId)
+            && isValidId(postId)
+            && isValidId(commentId)
+            && (existing().authorId == request.auth.uid || isCommunityStaff(communityId, request.auth.uid));
+        }
+      }
+
+      match /reports/{reportId} {
+        allow get, list: if isVerifiedUser() && isValidId(communityId)
+          && isCommunityStaff(communityId, request.auth.uid) && request.query.limit <= 100;
+        allow create: if isVerifiedUser() && isValidId(communityId) && isValidId(reportId)
+          && incoming().reporterUid == request.auth.uid && incoming().status == 'open';
+        allow update: if isVerifiedUser() && isValidId(communityId) && isValidId(reportId)
+          && isCommunityStaff(communityId, request.auth.uid);
+        allow delete: if false;
+      }
+
+      match /warnings/{warningId} {
+        allow get, list: if isVerifiedUser() && isValidId(communityId)
+          && (isCommunityStaff(communityId, request.auth.uid) || resource.data.targetUid == request.auth.uid)
+          && request.query.limit <= 100;
+        allow create: if isVerifiedUser() && isValidId(communityId) && isValidId(warningId)
+          && isCommunityStaff(communityId, request.auth.uid)
+          && incoming().issuedByUid == request.auth.uid;
+        allow update, delete: if false;
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // /studyRooms/{roomId} — Collaborative Study Groups & Archived Recaps
+    // -------------------------------------------------------------------------
+    match /studyRooms/{roomId} {
+      allow get: if isValidId(roomId) && (
+        resource.data.visibility == 'public'
+        || isVerifiedUser()
+      );
+      allow list: if request.query.limit <= 100 && (
+        resource.data.visibility == 'public'
+        || isVerifiedUser()
+      );
+      allow create: if isVerifiedUser()
+        && isValidId(roomId)
+        && incoming().id == roomId
+        && incoming().hostUid == request.auth.uid
+        && incoming().title is string && incoming().title.size() >= 2 && incoming().title.size() <= 80
+        && incoming().visibility in ['public', 'private']
+        && incoming().status == 'live';
+      allow update: if isVerifiedUser()
+        && isValidId(roomId)
+        && (
+          existing().status == 'live'
+          || existing().hostUid == request.auth.uid
+        );
+      allow delete: if isVerifiedUser()
+        && isValidId(roomId)
+        && existing().hostUid == request.auth.uid;
+    }
   }
 }
