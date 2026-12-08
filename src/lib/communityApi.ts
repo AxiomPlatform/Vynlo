@@ -63,7 +63,9 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const user = auth.currentUser;
   if (!user) throw new CommunityApiError(401, 'Please sign in first.');
   const token = await user.getIdToken();
-  const resp = await fetch(`/api/communities${path}`, {
+  const normalizedPath =
+    path === '/' ? '' : path.startsWith('/?') ? path.slice(1) : path;
+  const resp = await fetch(`/api/communities${normalizedPath}`, {
     ...init,
     headers: {
       'Content-Type': 'application/json',
@@ -123,7 +125,7 @@ export function listCommunitiesApi(opts?: {
     total: number;
     hasMore: boolean;
     myCommunities: CommunitySummary[];
-  }>(qs ? `/?${qs}` : '/');
+  }>(qs ? `?${qs}` : '');
 }
 
 export async function createCommunityApi(
@@ -142,7 +144,7 @@ export async function createCommunityApi(
     rules: Array<{ id?: string; title: string; description: string }>;
   },
 ) {
-  const res = await apiFetch<{ community: CommunityDetail }>('/', {
+  const res = await apiFetch<{ community: CommunityDetail }>('', {
     method: 'POST',
     body: JSON.stringify({ ...payload, actor: actorFromProfile(profile) }),
   });

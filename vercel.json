@@ -11,6 +11,10 @@
   },
   "rewrites": [
     {
+      "source": "/api/:path*/",
+      "destination": "/api/index?__vynlo_path=:path*"
+    },
+    {
       "source": "/api/:path*",
       "destination": "/api/index?__vynlo_path=:path*"
     },

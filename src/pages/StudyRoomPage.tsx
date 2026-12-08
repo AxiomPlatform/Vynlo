@@ -49,8 +49,12 @@ import { AmbientAudioEngine, type AmbientChannelId } from '../lib/ambientAudio';
 import {
   endStudyRoomEarly,
   fetchStudyRoomAccess,
+  fetchStudyRoomSnapshotHttp,
   formatCountdown,
   getStudyWebSocketUrl,
+  joinStudyRoomHttp,
+  leaveStudyRoomHttp,
+  sendStudyRoomActionHttp,
 } from '../lib/studyGroupApi';
 import {
   FOCUS_STATUS_META,
@@ -186,9 +190,12 @@ export function StudyRoomPage() {
   const chimeEnabledRef = useRef(true);
   chimeEnabledRef.current = chimeEnabled;
 
-  // WebSocket refs
+  // WebSocket + HTTP fallback refs
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
+  const httpFallbackRef = useRef(false);
+  const httpPollTimerRef = useRef<number | null>(null);
+  const httpInviteCodeRef = useRef<string | undefined>(undefined);
   const unmountedRef = useRef(false);
   const connectModeRef = useRef<'join' | 'knock' | null>(null);
 
@@ -229,6 +236,11 @@ export function StudyRoomPage() {
     return () => {
       unmountedRef.current = true;
       if (reconnectTimerRef.current !== null) window.clearTimeout(reconnectTimerRef.current);
+      if (httpPollTimerRef.current !== null) window.clearInterval(httpPollTimerRef.current);
+      if (httpFallbackRef.current && roomId) {
+        httpFallbackRef.current = false;
+        void leaveStudyRoomHttp(roomId);
+      }
       if (wsRef.current) {
         try {
           wsRef.current.close(1000, 'Left room');
@@ -242,7 +254,7 @@ export function StudyRoomPage() {
         audioRef.current = null;
       }
     };
-  }, []);
+  }, [roomId]);
 
   // 1-second timer tick + stale cursor/typing cleanup
   useEffect(() => {
@@ -261,12 +273,31 @@ export function StudyRoomPage() {
     return () => window.clearInterval(id);
   }, []);
 
-  const sendWs = useCallback((payload: Record<string, unknown>) => {
-    const ws = wsRef.current;
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify(payload));
-    }
-  }, []);
+  const sendWs = useCallback(
+    (payload: Record<string, unknown>) => {
+      const ws = wsRef.current;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify(payload));
+        return;
+      }
+      if (!httpFallbackRef.current || !roomId) return;
+      const type = typeof payload.type === 'string' ? payload.type : '';
+      if (type === 'chat:typing' || type === 'wb:cursor' || type === 'ping') return;
+      void sendStudyRoomActionHttp(roomId, payload).then((res) => {
+        if (unmountedRef.current) return;
+        if (res.ok && res.snapshot) {
+          if (typeof res.snapshot.serverNow === 'number') {
+            clockOffsetRef.current = res.snapshot.serverNow - Date.now();
+            setNowMs(res.snapshot.serverNow);
+          }
+          setSnapshot(res.snapshot);
+        } else if (!res.ok && res.error) {
+          showToast(res.error);
+        }
+      });
+    },
+    [roomId, showToast],
+  );
 
   const buildClientProfile = useCallback(() => {
     return {
@@ -639,6 +670,85 @@ export function StudyRoomPage() {
     [ensureAudio, pushChatPreview, showToast, user?.uid],
   );
 
+  const startHttpFallback = useCallback(
+    async (mode: 'join' | 'knock', code?: string, note?: string) => {
+      if (!user || !roomId || unmountedRef.current) return;
+      httpFallbackRef.current = true;
+      httpInviteCodeRef.current = code;
+
+      if (httpPollTimerRef.current !== null) {
+        window.clearInterval(httpPollTimerRef.current);
+        httpPollTimerRef.current = null;
+      }
+
+      try {
+        const res = await joinStudyRoomHttp(roomId, {
+          mode,
+          inviteCode: code || undefined,
+          note: note || undefined,
+          profile: buildClientProfile(),
+        });
+        if (unmountedRef.current) return;
+
+        if (res.type === 'error') {
+          httpFallbackRef.current = false;
+          setWsConnected(false);
+          setReconnecting(false);
+          setGate({
+            kind: 'error',
+            title: res.code === 'ROOM_FULL' ? 'Study group is full' : 'Cannot join room',
+            message: res.error,
+          });
+          return;
+        }
+
+        setWsConnected(true);
+        setReconnecting(false);
+        handleServerEvent(res as unknown as Record<string, unknown>);
+
+        httpPollTimerRef.current = window.setInterval(() => {
+          if (unmountedRef.current || !httpFallbackRef.current) return;
+          if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+          void fetchStudyRoomSnapshotHttp(roomId, httpInviteCodeRef.current).then((pollRes) => {
+            if (unmountedRef.current || !httpFallbackRef.current) return;
+            if (pollRes.type === 'room:init') {
+              const snap = pollRes.snapshot;
+              if (typeof snap.serverNow === 'number') {
+                clockOffsetRef.current = snap.serverNow - Date.now();
+                setNowMs(snap.serverNow);
+              }
+              setSnapshot(snap);
+              setGate({ kind: 'ready' });
+              setWsConnected(true);
+              setReconnecting(false);
+              if (snap.status === 'archived' && httpPollTimerRef.current !== null) {
+                window.clearInterval(httpPollTimerRef.current);
+                httpPollTimerRef.current = null;
+              }
+            } else if (pollRes.type === 'room:kicked' || pollRes.type === 'knock:declined') {
+              httpFallbackRef.current = false;
+              if (httpPollTimerRef.current !== null) {
+                window.clearInterval(httpPollTimerRef.current);
+                httpPollTimerRef.current = null;
+              }
+              handleServerEvent(pollRes as unknown as Record<string, unknown>);
+            }
+          });
+        }, 3000);
+      } catch (err) {
+        if (unmountedRef.current) return;
+        httpFallbackRef.current = false;
+        setWsConnected(false);
+        setGate({
+          kind: 'error',
+          title: 'Connection error',
+          message: err instanceof Error ? err.message : 'Could not join this study group.',
+        });
+      }
+    },
+    [buildClientProfile, handleServerEvent, roomId, user],
+  );
+
   const openWebSocket = useCallback(
     async (mode: 'join' | 'knock', code?: string, note?: string) => {
       if (!user || !roomId || unmountedRef.current) return;
@@ -648,6 +758,10 @@ export function StudyRoomPage() {
         window.clearTimeout(reconnectTimerRef.current);
         reconnectTimerRef.current = null;
       }
+      if (httpPollTimerRef.current !== null) {
+        window.clearInterval(httpPollTimerRef.current);
+        httpPollTimerRef.current = null;
+      }
       if (wsRef.current) {
         try {
           wsRef.current.close(1000, 'Reconnecting');
@@ -655,6 +769,11 @@ export function StudyRoomPage() {
           // ignore
         }
         wsRef.current = null;
+      }
+
+      if (httpFallbackRef.current) {
+        await startHttpFallback(mode, code, note);
+        return;
       }
 
       let idToken: string;
@@ -671,10 +790,18 @@ export function StudyRoomPage() {
 
       if (unmountedRef.current) return;
 
-      const ws = new WebSocket(getStudyWebSocketUrl());
+      let openedOnce = false;
+      let ws: WebSocket;
+      try {
+        ws = new WebSocket(getStudyWebSocketUrl());
+      } catch {
+        void startHttpFallback(mode, code, note);
+        return;
+      }
       wsRef.current = ws;
 
       ws.onopen = () => {
+        openedOnce = true;
         setWsConnected(true);
         ws.send(
           JSON.stringify({
@@ -698,8 +825,15 @@ export function StudyRoomPage() {
       };
 
       ws.onclose = (evt) => {
-        setWsConnected(false);
         if (unmountedRef.current) return;
+        // If WebSocket handshake itself never opened (e.g. serverless hosts like Vercel),
+        // seamlessly fall back to HTTP room sync instead of looping forever.
+        if (!openedOnce && evt.code !== 1000) {
+          wsRef.current = null;
+          void startHttpFallback(mode, code, note);
+          return;
+        }
+        setWsConnected(false);
         // Do not auto-reconnect on intentional close or explicit rejection codes (4001–4004)
         if (evt.code === 1000 || (evt.code >= 4001 && evt.code <= 4004)) {
           return;
@@ -712,7 +846,7 @@ export function StudyRoomPage() {
         }
       };
     },
-    [buildClientProfile, handleServerEvent, roomId, user],
+    [buildClientProfile, handleServerEvent, roomId, startHttpFallback, user],
   );
 
   // Initial access check

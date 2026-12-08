@@ -105,6 +105,119 @@ export async function endStudyRoomEarly(
   return (await res.json()) as { archived: boolean; recap: StudyRecap | null };
 }
 
+export type StudyRoomClientProfile = {
+  username: string;
+  displayName: string;
+  avatarUrl?: string;
+  avatarColor?: string;
+  avatarPreset?: string;
+};
+
+export type StudyRoomHttpJoinResponse =
+  | { type: 'room:init'; snapshot: StudyRoomSnapshot }
+  | { type: 'knock:waiting'; roomTitle: string }
+  | { type: 'error'; code?: string; error: string };
+
+export async function joinStudyRoomHttp(
+  roomId: string,
+  payload: {
+    mode: 'join' | 'knock';
+    inviteCode?: string;
+    note?: string;
+    profile: StudyRoomClientProfile;
+  },
+): Promise<StudyRoomHttpJoinResponse> {
+  const headers = await getAuthHeader();
+  const res = await fetch(`/api/study-groups/${encodeURIComponent(roomId)}/join`, {
+    method: 'POST',
+    headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!res.ok) {
+    return {
+      type: 'error',
+      code: typeof data.code === 'string' ? data.code : undefined,
+      error:
+        typeof data.error === 'string' && data.error.trim()
+          ? data.error
+          : 'Could not join this study group.',
+    };
+  }
+  return data as StudyRoomHttpJoinResponse;
+}
+
+export type StudyRoomHttpSnapshotResponse =
+  | { type: 'room:init'; snapshot: StudyRoomSnapshot }
+  | { type: 'knock:waiting'; roomTitle: string }
+  | { type: 'knock:declined'; reason: string }
+  | { type: 'room:kicked'; reason: string }
+  | { type: 'error'; code?: string; error: string };
+
+export async function fetchStudyRoomSnapshotHttp(
+  roomId: string,
+  inviteCode?: string,
+): Promise<StudyRoomHttpSnapshotResponse> {
+  const headers = await getAuthHeader();
+  const qs = inviteCode ? `?code=${encodeURIComponent(inviteCode.trim().toUpperCase())}` : '';
+  const res = await fetch(`/api/study-groups/${encodeURIComponent(roomId)}/snapshot${qs}`, {
+    headers,
+    cache: 'no-store',
+  });
+  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!res.ok) {
+    return {
+      type: 'error',
+      code: typeof data.code === 'string' ? data.code : undefined,
+      error:
+        typeof data.error === 'string' && data.error.trim()
+          ? data.error
+          : 'Could not refresh study group.',
+    };
+  }
+  return data as StudyRoomHttpSnapshotResponse;
+}
+
+export async function sendStudyRoomActionHttp(
+  roomId: string,
+  payload: Record<string, unknown>,
+): Promise<{ ok: boolean; snapshot?: StudyRoomSnapshot; error?: string; code?: string }> {
+  const headers = await getAuthHeader();
+  const res = await fetch(`/api/study-groups/${encodeURIComponent(roomId)}/action`, {
+    method: 'POST',
+    headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!res.ok) {
+    return {
+      ok: false,
+      code: typeof data.code === 'string' ? data.code : undefined,
+      error:
+        typeof data.error === 'string' && data.error.trim()
+          ? data.error
+          : 'Action failed.',
+    };
+  }
+  return {
+    ok: true,
+    snapshot: data.snapshot as StudyRoomSnapshot | undefined,
+  };
+}
+
+export async function leaveStudyRoomHttp(roomId: string): Promise<void> {
+  try {
+    const headers = await getAuthHeader();
+    await fetch(`/api/study-groups/${encodeURIComponent(roomId)}/leave`, {
+      method: 'POST',
+      headers,
+      keepalive: true,
+    });
+  } catch {
+    // Best effort on unmount
+  }
+}
+
 export async function downloadStudyRecapMarkdown(roomId: string, title: string): Promise<void> {
   const headers = await getAuthHeader();
   const res = await fetch(`/api/study-groups/${encodeURIComponent(roomId)}/recap.md`, { headers });
