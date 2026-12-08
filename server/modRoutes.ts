@@ -1155,7 +1155,7 @@ export function createModRouter(): express.Router {
       if (mr.status === 'open') openReportsCount++;
       if (mr.status === 'escalated') escalatedReportsCount++;
     }
-    const adminDb = getAdminFirestore();
+    const adminDb = await getAdminFirestore();
     if (adminDb) {
       try {
         const snap = await adminDb.collection('reports').orderBy('createdAt', 'desc').limit(100).get();
@@ -1269,7 +1269,7 @@ export function createModRouter(): express.Router {
     requirePermission('reports:view'),
     async (_req: ModAuthedRequest, res: Response) => {
       const manualReports = modStore.listManualReports();
-      const adminDb = getAdminFirestore();
+      const adminDb = await getAdminFirestore();
       if (!adminDb) {
         res.status(200).json({
           firebaseAdminConfigured: false,
@@ -1521,7 +1521,7 @@ export function createModRouter(): express.Router {
         return;
       }
 
-      const adminDb = getAdminFirestore();
+      const adminDb = await getAdminFirestore();
       if (!adminDb) {
         res.status(503).json({
           error:
@@ -2075,7 +2075,7 @@ export function createModRouter(): express.Router {
       const allSanctions = modStore.listSanctions();
       const allMods = modStore.listModeratorViews(true);
       const allAnnotations = modStore.listUserAnnotations();
-      const adminDb = getAdminFirestore();
+      const adminDb = await getAdminFirestore();
       const adminConfigured = isFirebaseAdminConfigured();
 
       const byUid = new Map<string, ModUserDirectoryItem>();
@@ -2271,7 +2271,7 @@ export function createModRouter(): express.Router {
       const allMods = modStore.listModeratorViews(true);
       const allAnnotations = modStore.listUserAnnotations();
       const trackedAccounts = modStore.listSignedInAccounts();
-      const adminDb = getAdminFirestore();
+      const adminDb = await getAdminFirestore();
       const adminConfigured = isFirebaseAdminConfigured();
 
       const modRoleByUid = new Map<string, ModeratorRole>();

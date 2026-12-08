@@ -1,6 +1,6 @@
 import type http from 'node:http';
 import express, { type NextFunction, type Request, type Response } from 'express';
-import { WebSocket, WebSocketServer } from 'ws';
+import type { WebSocket } from 'ws';
 import type {
   CreateStudyRoomInput,
   FocusStatus,
@@ -40,6 +40,7 @@ type ClientMeta = {
 const roomSockets = new Map<string, Set<ClientMeta>>();
 const VALID_ROOM_ID = /^sg_[a-f0-9]{12}$/;
 const MAX_WS_PAYLOAD_BYTES = 64 * 1024;
+const WS_OPEN = 1;
 
 function addSocketToRoom(roomId: string, meta: ClientMeta) {
   let set = roomSockets.get(roomId);
@@ -58,7 +59,7 @@ function removeSocketFromRoom(meta: ClientMeta) {
 }
 
 function sendJson(ws: WebSocket, payload: unknown) {
-  if (ws.readyState === WebSocket.OPEN) {
+  if (ws.readyState === WS_OPEN) {
     try {
       ws.send(JSON.stringify(payload));
     } catch {
@@ -79,7 +80,7 @@ function broadcastRoom(
     if (client.state !== 'joined') continue;
     if (options?.excludeWs && client.ws === options.excludeWs) continue;
     if (options?.hostsOnly && options.room && !isHostOrCohost(options.room, client.uid)) continue;
-    if (client.ws.readyState === WebSocket.OPEN) {
+    if (client.ws.readyState === WS_OPEN) {
       try {
         client.ws.send(serialized);
       } catch {
@@ -338,6 +339,16 @@ export function createStudyGroupsRouter() {
 }
 
 export function attachStudyGroupsWebSocket(server: http.Server) {
+  const wsPkg = 'ws';
+  void import(wsPkg).then(({ WebSocketServer }: typeof import('ws')) => {
+    initStudyGroupsWebSocket(server, WebSocketServer);
+  });
+}
+
+function initStudyGroupsWebSocket(
+  server: http.Server,
+  WebSocketServer: typeof import('ws').WebSocketServer,
+) {
   const wss = new WebSocketServer({
     server,
     path: '/ws/study-groups',

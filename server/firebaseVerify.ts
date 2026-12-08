@@ -1,7 +1,7 @@
 import { createRemoteJWKSet, jwtVerify } from 'jose';
-import { cert, getApps, initializeApp, type ServiceAccount } from 'firebase-admin/app';
-import { getAuth } from 'firebase-admin/auth';
-import { getFirestore, type Firestore } from 'firebase-admin/firestore';
+import type { ServiceAccount } from 'firebase-admin/app';
+import type { Auth } from 'firebase-admin/auth';
+import type { Firestore } from 'firebase-admin/firestore';
 import type { ModeratorRole } from '../src/lib/modPermissions.ts';
 
 export const FIREBASE_PROJECT_ID =
@@ -19,50 +19,99 @@ const FIREBASE_JWKS_URL = new URL(
 
 const jwks = createRemoteJWKSet(FIREBASE_JWKS_URL);
 
-let adminInitialized = false;
-let adminAvailable = false;
+let configChecked = false;
+let parsedServiceAccount: ServiceAccount | null = null;
+let adminInitPromise: Promise<boolean> | null = null;
+let cachedAdminAuth: Auth | null = null;
+let cachedAdminFirestore: Firestore | null = null;
 
-function initOptionalFirebaseAdmin(): boolean {
-  if (adminInitialized) return adminAvailable;
-  adminInitialized = true;
+function readServiceAccountConfig(): ServiceAccount | null {
+  if (configChecked) return parsedServiceAccount;
+  configChecked = true;
 
   const rawJson = process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim();
   if (!rawJson) {
-    adminAvailable = false;
-    return false;
+    parsedServiceAccount = null;
+    return null;
   }
 
   try {
     const parsed = JSON.parse(rawJson) as ServiceAccount;
-    if (!parsed || typeof parsed !== 'object' || (!parsed.privateKey && !(parsed as Record<string, unknown>).private_key)) {
-      adminAvailable = false;
-      return false;
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      (!parsed.privateKey && !(parsed as Record<string, unknown>).private_key)
+    ) {
+      parsedServiceAccount = null;
+      return null;
     }
-    if (getApps().length === 0) {
-      initializeApp({
-        credential: cert(parsed),
-        projectId: FIREBASE_PROJECT_ID,
-      });
-    }
-    adminAvailable = true;
-    return true;
+    parsedServiceAccount = parsed;
+    return parsed;
   } catch (err) {
     console.warn(
       '[mod-auth] FIREBASE_SERVICE_ACCOUNT_JSON could not be parsed; continuing with JWKS-only verification.',
       err instanceof Error ? err.message : '',
     );
-    adminAvailable = false;
-    return false;
+    parsedServiceAccount = null;
+    return null;
+  }
+}
+
+async function ensureFirebaseAdminApp(): Promise<boolean> {
+  const sa = readServiceAccountConfig();
+  if (!sa) return false;
+  if (!adminInitPromise) {
+    adminInitPromise = (async () => {
+      try {
+        const appPkg = 'firebase-admin/app';
+        const appMod = (await import(appPkg)) as typeof import('firebase-admin/app');
+        if (appMod.getApps().length === 0) {
+          appMod.initializeApp({
+            credential: appMod.cert(sa),
+            projectId: FIREBASE_PROJECT_ID,
+          });
+        }
+        return true;
+      } catch (err) {
+        console.warn(
+          '[mod-auth] Could not load firebase-admin; continuing with JWKS-only verification.',
+          err instanceof Error ? err.message : '',
+        );
+        return false;
+      }
+    })();
+  }
+  return adminInitPromise;
+}
+
+async function getAdminAuth(): Promise<Auth | null> {
+  if (cachedAdminAuth) return cachedAdminAuth;
+  if (!(await ensureFirebaseAdminApp())) return null;
+  try {
+    const authPkg = 'firebase-admin/auth';
+    const authMod = (await import(authPkg)) as typeof import('firebase-admin/auth');
+    cachedAdminAuth = authMod.getAuth();
+    return cachedAdminAuth;
+  } catch {
+    return null;
   }
 }
 
 export function isFirebaseAdminConfigured(): boolean {
-  return initOptionalFirebaseAdmin();
+  return readServiceAccountConfig() !== null;
 }
 
-export function getAdminFirestore(): Firestore | null {
-  if (!initOptionalFirebaseAdmin()) return null;
-  return getFirestore();
+export async function getAdminFirestore(): Promise<Firestore | null> {
+  if (cachedAdminFirestore) return cachedAdminFirestore;
+  if (!(await ensureFirebaseAdminApp())) return null;
+  try {
+    const fsPkg = 'firebase-admin/firestore';
+    const fsMod = (await import(fsPkg)) as typeof import('firebase-admin/firestore');
+    cachedAdminFirestore = fsMod.getFirestore();
+    return cachedAdminFirestore;
+  } catch {
+    return null;
+  }
 }
 
 export type VerifiedFirebaseIdentity = {
@@ -127,8 +176,9 @@ export async function verifyFirebaseIdToken(
     throw new Error('Invalid authentication token.');
   }
 
-  if (initOptionalFirebaseAdmin()) {
-    const decoded = await getAuth().verifyIdToken(idToken, true);
+  const adminAuth = await getAdminAuth();
+  if (adminAuth) {
+    const decoded = await adminAuth.verifyIdToken(idToken, true);
     if (!decoded.uid || !decoded.email) {
       throw new Error('Token missing required account claims.');
     }
@@ -211,10 +261,10 @@ export async function syncFirebaseModCustomClaim(
   uid: string,
   role: ModeratorRole | null,
 ): Promise<boolean> {
-  if (!initOptionalFirebaseAdmin()) return false;
   if (!uid || uid.startsWith('pending_')) return false;
+  const auth = await getAdminAuth();
+  if (!auth) return false;
   try {
-    const auth = getAuth();
     const userRecord = await auth.getUser(uid);
     const existing = userRecord.customClaims ?? {};
     const nextClaims: Record<string, unknown> = { ...existing };
@@ -244,9 +294,10 @@ export async function syncFirebaseModCustomClaim(
 export async function lookupFirebaseUidByEmail(
   email: string,
 ): Promise<{ uid: string; email: string; displayName: string } | null> {
-  if (!initOptionalFirebaseAdmin()) return null;
+  const auth = await getAdminAuth();
+  if (!auth) return null;
   try {
-    const rec = await getAuth().getUserByEmail(email.trim().toLowerCase());
+    const rec = await auth.getUserByEmail(email.trim().toLowerCase());
     return {
       uid: rec.uid,
       email: (rec.email ?? email).trim().toLowerCase(),
@@ -258,10 +309,10 @@ export async function lookupFirebaseUidByEmail(
 }
 
 export async function disableFirebaseUser(uid: string): Promise<boolean> {
-  if (!initOptionalFirebaseAdmin()) return false;
   if (!uid || uid.startsWith('user_') || uid.startsWith('pending_')) return false;
+  const auth = await getAdminAuth();
+  if (!auth) return false;
   try {
-    const auth = getAuth();
     await auth.updateUser(uid, { disabled: true });
     await auth.revokeRefreshTokens(uid);
     return true;
@@ -271,10 +322,11 @@ export async function disableFirebaseUser(uid: string): Promise<boolean> {
 }
 
 export async function enableFirebaseUser(uid: string): Promise<boolean> {
-  if (!initOptionalFirebaseAdmin()) return false;
   if (!uid || uid.startsWith('user_') || uid.startsWith('pending_')) return false;
+  const auth = await getAdminAuth();
+  if (!auth) return false;
   try {
-    await getAuth().updateUser(uid, { disabled: false });
+    await auth.updateUser(uid, { disabled: false });
     return true;
   } catch {
     return false;
@@ -303,9 +355,10 @@ export async function listFirebaseAuthUsers(maxResults = 250): Promise<
     }>;
   }>
 > {
-  if (!initOptionalFirebaseAdmin()) return [];
+  const auth = await getAdminAuth();
+  if (!auth) return [];
   try {
-    const result = await getAuth().listUsers(Math.min(500, Math.max(1, maxResults)));
+    const result = await auth.listUsers(Math.min(500, Math.max(1, maxResults)));
     return result.users.map((u) => ({
       uid: u.uid,
       email: (u.email ?? '').trim().toLowerCase(),

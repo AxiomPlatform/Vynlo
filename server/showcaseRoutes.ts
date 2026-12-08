@@ -47,7 +47,7 @@ async function requireVerifiedUser(
 async function checkFollowerOnServer(targetUid: string, viewerUid: string): Promise<boolean | null> {
   if (!isFirebaseAdminConfigured()) return null;
   try {
-    const db = getAdminFirestore();
+    const db = await getAdminFirestore();
     if (!db) return null;
     const snap = await db.doc(`profiles/${targetUid}/followers/${viewerUid}`).get();
     return snap.exists;
@@ -69,7 +69,7 @@ async function resolveViewerUsername(
 
   if (isFirebaseAdminConfigured()) {
     try {
-      const db = getAdminFirestore();
+      const db = await getAdminFirestore();
       if (db) {
         const snap = await db.doc(`profiles/${viewer.uid}`).get();
         const u = snap.data()?.username;

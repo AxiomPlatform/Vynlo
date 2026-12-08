@@ -1,8 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createApiApp } from './app.ts';
 
-const app = createApiApp();
-
 /**
  * Reconstructs the original /api/... URL when Vercel rewrites /api/:path*
  * to /api/index?__vynlo_path=:path*.
@@ -51,22 +49,54 @@ function normalizeVercelApiUrl(req: IncomingMessage): string {
 }
 
 /**
- * Vercel Serverless Function handler wrapping Vynlo's Express API app.
+ * Lazily builds the Express API app and returns an async request handler that
+ * resolves only after Express finishes writing the HTTP response.
  */
-export default function handler(req: IncomingMessage, res: ServerResponse) {
-  try {
-    req.url = normalizeVercelApiUrl(req);
-    return app(req as Parameters<typeof app>[0], res as Parameters<typeof app>[1]);
-  } catch (err) {
-    console.error('[vynlo-vercel-api] Unhandled error:', err);
-    if (!res.headersSent) {
-      res.statusCode = 500;
-      res.setHeader('Content-Type', 'application/json');
-      res.end(
-        JSON.stringify({
-          error: err instanceof Error ? err.message : 'Internal server error.',
-        }),
-      );
-    }
+export function createVercelHandler() {
+  const app = createApiApp();
+
+  return function handleVercelRequest(
+    req: IncomingMessage,
+    res: ServerResponse,
+  ): Promise<void> {
+    return new Promise<void>((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        resolve();
+      };
+
+      res.once('finish', done);
+      res.once('close', done);
+      res.once('error', done);
+
+      try {
+        req.url = normalizeVercelApiUrl(req);
+        app(req as Parameters<typeof app>[0], res as Parameters<typeof app>[1]);
+      } catch (err) {
+        console.error('[vynlo-vercel-api] Unhandled error:', err);
+        if (!res.headersSent) {
+          res.statusCode = 500;
+          res.setHeader('Content-Type', 'application/json');
+          res.end(
+            JSON.stringify({
+              error: err instanceof Error ? err.message : 'Internal server error.',
+              stage: 'express_dispatch',
+            }),
+          );
+        }
+        done();
+      }
+    });
+  };
+}
+
+let cachedHandler: ReturnType<typeof createVercelHandler> | null = null;
+
+export default function handler(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (!cachedHandler) {
+    cachedHandler = createVercelHandler();
   }
+  return cachedHandler(req, res);
 }
