@@ -184,7 +184,7 @@ export const COMMUNITY_LIMITS = {
   pollOptionMax: 100,
   pollMinOptions: 2,
   pollMaxOptions: 6,
-  urlMax: 600,
+  urlMax: 2048,
   maxChannels: 12,
   channelNameMax: 32,
   channelDescMax: 160,

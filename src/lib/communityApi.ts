@@ -89,7 +89,9 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
     }
     throw new CommunityApiError(
       resp.status,
-      typeof data.error === 'string' ? data.error : 'Request failed.',
+      typeof data.error === 'string' && data.error.trim()
+        ? data.error
+        : `Request failed (HTTP ${resp.status}).`,
       typeof data.code === 'string' ? data.code : undefined,
     );
   }

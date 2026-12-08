@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -84,11 +84,13 @@ export function CreateCommunityModal({
   const [slugStatus, setSlugStatus] = useState<{
     checkedFor: string;
     available: boolean;
+    warning?: string;
     error?: string;
   } | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const bodyScrollRef = useRef<HTMLDivElement | null>(null);
 
   // Reset form state only when the modal opens
   useEffect(() => {
@@ -165,8 +167,17 @@ export function CreateCommunityModal({
             error: res.error,
           });
         })
-        .catch(() => {
-          if (!cancelled) setSlugStatus(null);
+        .catch((err) => {
+          if (cancelled) return;
+          const msg =
+            err instanceof CommunityApiError
+              ? err.message
+              : 'Could not verify username right now — we will check it when you create the community.';
+          setSlugStatus({
+            checkedFor: local.normalized,
+            available: true,
+            warning: msg,
+          });
         })
         .finally(() => {
           if (!cancelled) setCheckingSlug(false);
@@ -190,12 +201,49 @@ export function CreateCommunityModal({
     label: 'Banner image URL',
   });
 
-  const canProceedStep1 =
-    name.trim().length >= COMMUNITY_LIMITS.nameMin &&
-    description.trim().length >= COMMUNITY_LIMITS.descriptionMin &&
-    validateCommunityUsername(username).valid &&
+  const usernameCheck = validateCommunityUsername(username);
+  const slugExplicitlyTaken =
     !checkingSlug &&
-    slugStatus?.available === true;
+    slugStatus !== null &&
+    slugStatus.checkedFor === usernameCheck.normalized &&
+    slugStatus.available === false;
+
+  const getStep1ValidationError = (): string | null => {
+    if (name.trim().length < COMMUNITY_LIMITS.nameMin) {
+      return `Community name must be at least ${COMMUNITY_LIMITS.nameMin} characters.`;
+    }
+    if (!usernameCheck.valid) {
+      return usernameCheck.error ?? 'Enter a valid community username.';
+    }
+    if (checkingSlug) {
+      return 'Still checking username availability — please wait a moment.';
+    }
+    if (slugExplicitlyTaken) {
+      return slugStatus?.error ?? 'That community username is already taken.';
+    }
+    if (description.trim().length < COMMUNITY_LIMITS.descriptionMin) {
+      return `Description must be at least ${COMMUNITY_LIMITS.descriptionMin} characters (${description.trim().length}/${COMMUNITY_LIMITS.descriptionMin}).`;
+    }
+    return null;
+  };
+
+  const canProceedStep1 = getStep1ValidationError() === null;
+
+  const showFormError = (message: string) => {
+    setError(message);
+    bodyScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleGoToStep2 = () => {
+    const step1Err = getStep1ValidationError();
+    if (step1Err) {
+      showFormError(step1Err);
+      return;
+    }
+    setError(null);
+    setStep(2);
+    bodyScrollRef.current?.scrollTo({ top: 0 });
+  };
 
   const handleAddRule = () => {
     if (rules.length >= COMMUNITY_LIMITS.maxRules) return;
@@ -208,14 +256,27 @@ export function CreateCommunityModal({
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (submitting) return;
+
+    if (step === 1) {
+      handleGoToStep2();
+      return;
+    }
+
     setError(null);
 
+    const step1Err = getStep1ValidationError();
+    if (step1Err) {
+      setStep(1);
+      showFormError(step1Err);
+      return;
+    }
+
     if (!avatarValidation.valid) {
-      setError(avatarValidation.error ?? 'Invalid avatar URL.');
+      showFormError(avatarValidation.error ?? 'Invalid avatar URL.');
       return;
     }
     if (!bannerValidation.valid) {
-      setError(bannerValidation.error ?? 'Invalid banner URL.');
+      showFormError(bannerValidation.error ?? 'Invalid banner URL.');
       return;
     }
 
@@ -227,7 +288,7 @@ export function CreateCommunityModal({
     try {
       const { community } = await createCommunityApi(profile, {
         name: name.trim(),
-        username: username.trim().toLowerCase(),
+        username: usernameCheck.normalized,
         description: description.trim(),
         category,
         avatarUrl: avatarValidation.url,
@@ -242,9 +303,17 @@ export function CreateCommunityModal({
       onClose();
     } catch (err) {
       if (err instanceof CommunityApiError) {
-        setError(err.message);
+        if (
+          err.code === 'USERNAME_UNAVAILABLE' ||
+          err.code === 'INVALID_NAME' ||
+          err.code === 'INVALID_DESCRIPTION' ||
+          err.code === 'INVALID_CATEGORY'
+        ) {
+          setStep(1);
+        }
+        showFormError(err.message);
       } else {
-        setError('Could not create the community right now. Please try again.');
+        showFormError('Could not create the community right now. Please try again.');
       }
     } finally {
       setSubmitting(false);
@@ -289,8 +358,8 @@ export function CreateCommunityModal({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
-          <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 py-5">
+        <form noValidate onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+          <div ref={bodyScrollRef} className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 py-5">
             {error && (
               <div
                 role="alert"
@@ -326,7 +395,9 @@ export function CreateCommunityModal({
                       setName(next);
                       if (!usernameTouched) {
                         setUsername(
-                          normalizeCommunityUsername(next).slice(0, COMMUNITY_LIMITS.usernameMax),
+                          normalizeCommunityUsername(next)
+                            .slice(0, COMMUNITY_LIMITS.usernameMax)
+                            .replace(/-+$/, ''),
                         );
                       }
                     }}
@@ -375,14 +446,18 @@ export function CreateCommunityModal({
                   {slugStatus && !checkingSlug && (
                     <p
                       className={`mt-1 text-[11px] ${
-                        slugStatus.available
-                          ? 'text-emerald-700 dark:text-emerald-400'
-                          : 'text-rose-600 dark:text-rose-400'
+                        !slugStatus.available
+                          ? 'text-rose-600 dark:text-rose-400'
+                          : slugStatus.warning
+                            ? 'text-amber-700 dark:text-amber-400'
+                            : 'text-emerald-700 dark:text-emerald-400'
                       }`}
                     >
-                      {slugStatus.available
-                        ? `/c/${slugStatus.checkedFor} is available.`
-                        : slugStatus.error}
+                      {!slugStatus.available
+                        ? slugStatus.error
+                        : slugStatus.warning
+                          ? slugStatus.warning
+                          : `/c/${slugStatus.checkedFor} is available.`}
                     </p>
                   )}
                 </div>
@@ -409,6 +484,17 @@ export function CreateCommunityModal({
                     placeholder="Tell students what this community is about, who it's for, and what people share here..."
                     className="mt-1.5 block w-full resize-none rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-cobalt-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
                   />
+                  {description.trim().length > 0 &&
+                    description.trim().length < COMMUNITY_LIMITS.descriptionMin && (
+                      <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-400">
+                        Add at least{' '}
+                        {COMMUNITY_LIMITS.descriptionMin - description.trim().length} more{' '}
+                        {COMMUNITY_LIMITS.descriptionMin - description.trim().length === 1
+                          ? 'character'
+                          : 'characters'}{' '}
+                        (minimum {COMMUNITY_LIMITS.descriptionMin}).
+                      </p>
+                    )}
                 </div>
 
                 <div>
@@ -768,19 +854,20 @@ export function CreateCommunityModal({
 
             {step === 1 ? (
               <button
+                key="create-community-next"
                 type="button"
-                disabled={!canProceedStep1}
-                onClick={() => {
-                  setError(null);
-                  setStep(2);
-                }}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-cobalt-600 px-5 text-xs font-medium text-white hover:bg-cobalt-700 disabled:cursor-not-allowed disabled:opacity-50"
+                aria-disabled={!canProceedStep1}
+                onClick={handleGoToStep2}
+                className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-cobalt-600 px-5 text-xs font-medium text-white transition-opacity hover:bg-cobalt-700 ${
+                  !canProceedStep1 ? 'opacity-60' : ''
+                }`}
               >
                 Next: Branding &amp; rules
                 <ArrowRight className="h-3.5 w-3.5" />
               </button>
             ) : (
               <button
+                key="create-community-submit"
                 type="submit"
                 disabled={submitting}
                 className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-cobalt-600 px-5 text-xs font-medium text-white hover:bg-cobalt-700 disabled:opacity-50"

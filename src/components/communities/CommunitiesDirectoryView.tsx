@@ -508,7 +508,9 @@ export function CommunitiesDirectoryView({
         onClose={() => setCreateOpen(false)}
         onCreated={(created) => {
           onToast?.(`Created ${created.name}.`);
-          navigate(`/c/${encodeURIComponent(created.username)}`);
+          navigate(`/c/${encodeURIComponent(created.username)}`, {
+            state: { initialCommunity: created },
+          });
         }}
       />
     </div>

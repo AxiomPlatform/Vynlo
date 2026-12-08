@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import { collection, getDocs } from 'firebase/firestore';
 import {
   AlertCircle,
@@ -77,10 +77,23 @@ const MEMBERS_PAGE_SIZE = 20;
 
 export function CommunityPage() {
   const { communityUsername = '' } = useParams();
+  const location = useLocation();
   const { profile } = useAuth();
 
-  const [community, setCommunity] = useState<CommunityDetail | null>(null);
-  const [loading, setLoading] = useState(true);
+  const stateInitialCommunity = (() => {
+    const raw = (location.state as { initialCommunity?: CommunityDetail } | null)?.initialCommunity;
+    if (
+      raw &&
+      typeof raw.username === 'string' &&
+      raw.username.toLowerCase() === communityUsername.toLowerCase()
+    ) {
+      return raw;
+    }
+    return null;
+  })();
+
+  const [community, setCommunity] = useState<CommunityDetail | null>(stateInitialCommunity);
+  const [loading, setLoading] = useState(!stateInitialCommunity);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [tab, setTab] = useState<CommunityTab>('posts');
   const [toast, setToast] = useState<string | null>(null);
@@ -150,20 +163,26 @@ export function CommunityPage() {
 
   const loadCommunity = useCallback(async () => {
     if (!communityUsername) return;
-    setLoading(true);
+    if (!stateInitialCommunity) {
+      setLoading(true);
+    }
     setLoadError(null);
     try {
       const { community: detail } = await getCommunityByUsernameApi(communityUsername);
       setCommunity(detail);
     } catch (err) {
-      setLoadError(
-        err instanceof CommunityApiError ? err.message : 'Could not load this community.',
-      );
-      setCommunity(null);
+      if (stateInitialCommunity) {
+        setCommunity(stateInitialCommunity);
+      } else {
+        setLoadError(
+          err instanceof CommunityApiError ? err.message : 'Could not load this community.',
+        );
+        setCommunity(null);
+      }
     } finally {
       setLoading(false);
     }
-  }, [communityUsername]);
+  }, [communityUsername, stateInitialCommunity]);
 
   useEffect(() => {
     setActiveChannelId('all');
