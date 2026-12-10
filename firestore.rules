@@ -709,6 +709,49 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidCommunitySlug(slug) {
+      return slug is string && slug.size() >= 3 && slug.size() <= 32 && slug.matches('^[a-z0-9\\-]+$');
+    }
+
+    function getCommunityDoc(communityId) {
+      return get(/databases/$(database)/documents/communities/$(communityId)).data;
+    }
+
+    function getCommunityMemberDoc(communityId, uid) {
+      return get(/databases/$(database)/documents/communities/$(communityId)/members/$(uid)).data;
+    }
+
+    function hasCommunityMember(communityId, uid) {
+      return exists(/databases/$(database)/documents/communities/$(communityId)/members/$(uid));
+    }
+
+    function isCommunityApprovedMember(communityId, uid) {
+      return hasCommunityMember(communityId, uid)
+        && getCommunityMemberDoc(communityId, uid).status == 'approved';
+    }
+
+    function isCommunityStaff(communityId, uid) {
+      return isCommunityApprovedMember(communityId, uid)
+        && (
+          getCommunityMemberDoc(communityId, uid).role == 'owner'
+          || getCommunityMemberDoc(communityId, uid).role == 'admin'
+          || getCommunityMemberDoc(communityId, uid).role == 'moderator'
+        );
+    }
+
+    function isCommunityAdminOrOwner(communityId, uid) {
+      return isCommunityApprovedMember(communityId, uid)
+        && (
+          getCommunityMemberDoc(communityId, uid).role == 'owner'
+          || getCommunityMemberDoc(communityId, uid).role == 'admin'
+        );
+    }
+
+    function isCommunityOwner(communityId, uid) {
+      return exists(/databases/$(database)/documents/communities/$(communityId))
+        && getCommunityDoc(communityId).ownerId == uid;
+    }
+
     // -------------------------------------------------------------------------
     // /profiles/{userId} — Safe Student Profiles (zero email/phone/school PII)
     // -------------------------------------------------------------------------
@@ -1414,48 +1457,6 @@ service cloud.firestore {
     // -------------------------------------------------------------------------
     // /communityUsernames/{usernameLower} — Unique /c/<slug> Reservation Locks
     // -------------------------------------------------------------------------
-    function isValidCommunitySlug(slug) {
-      return slug is string && slug.size() >= 3 && slug.size() <= 32 && slug.matches('^[a-z0-9\\-]+$');
-    }
-
-    function getCommunityDoc(communityId) {
-      return get(/databases/$(database)/documents/communities/$(communityId)).data;
-    }
-
-    function getCommunityMemberDoc(communityId, uid) {
-      return get(/databases/$(database)/documents/communities/$(communityId)/members/$(uid)).data;
-    }
-
-    function hasCommunityMember(communityId, uid) {
-      return exists(/databases/$(database)/documents/communities/$(communityId)/members/$(uid));
-    }
-
-    function isCommunityApprovedMember(communityId, uid) {
-      return hasCommunityMember(communityId, uid)
-        && getCommunityMemberDoc(communityId, uid).status == 'approved';
-    }
-
-    function isCommunityStaff(communityId, uid) {
-      return isCommunityApprovedMember(communityId, uid)
-        && (
-          getCommunityMemberDoc(communityId, uid).role == 'owner'
-          || getCommunityMemberDoc(communityId, uid).role == 'admin'
-          || getCommunityMemberDoc(communityId, uid).role == 'moderator'
-        );
-    }
-
-    function isCommunityAdminOrOwner(communityId, uid) {
-      return isCommunityApprovedMember(communityId, uid)
-        && (
-          getCommunityMemberDoc(communityId, uid).role == 'owner'
-          || getCommunityMemberDoc(communityId, uid).role == 'admin'
-        );
-    }
-
-    function isCommunityOwner(communityId, uid) {
-      return exists(/databases/$(database)/documents/communities/$(communityId))
-        && getCommunityDoc(communityId).ownerId == uid;
-    }
 
     match /communityUsernames/{usernameLower} {
       allow get: if isValidCommunitySlug(usernameLower);

@@ -27,7 +27,7 @@ import {
   type SensitiveActionId,
   type UserEnforcementStatus,
 } from '../src/lib/modPermissions.ts';
-import { BOOTSTRAP_OWNER_EMAIL } from './firebaseVerify.ts';
+import { BOOTSTRAP_OWNER_EMAIL, FIREBASE_PROJECT_ID } from './firebaseVerify.ts';
 
 /**
  * Stored WebAuthn public credential (server-side ONLY — NEVER written to Firestore,
@@ -158,9 +158,92 @@ type StepUpTicket = {
 
 const DATA_DIR = resolveDataDir('.vynlo-mod-data');
 const STORE_PATH = path.resolve(DATA_DIR, 'store.json');
+const SIGNING_KEY_PATH = path.resolve(DATA_DIR, 'signing.key');
 const CHALLENGE_TTL_MS = 2 * 60 * 1000;
 const STEP_UP_TICKET_TTL_MS = 60 * 1000;
 const MAX_AUDIT_ENTRIES = 5000;
+
+let cachedSigningSecret: Buffer | null = null;
+
+function getModSigningSecret(): Buffer {
+  if (cachedSigningSecret) return cachedSigningSecret;
+
+  const envSecret = process.env.MOD_SESSION_SECRET?.trim();
+  if (envSecret && envSecret.length >= 16) {
+    cachedSigningSecret = crypto.createHash('sha256').update(envSecret, 'utf8').digest();
+    return cachedSigningSecret;
+  }
+
+  // On persistent Node hosts (local / Cloud Run), reuse or create a random 32-byte key on disk.
+  if (!process.env.VERCEL) {
+    try {
+      if (fs.existsSync(SIGNING_KEY_PATH)) {
+        const hex = fs.readFileSync(SIGNING_KEY_PATH, 'utf8').trim();
+        if (/^[0-9a-f]{64}$/i.test(hex)) {
+          cachedSigningSecret = Buffer.from(hex, 'hex');
+          return cachedSigningSecret;
+        }
+      }
+      if (!fs.existsSync(DATA_DIR)) {
+        fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+      }
+      const generated = crypto.randomBytes(32);
+      fs.writeFileSync(SIGNING_KEY_PATH, generated.toString('hex'), {
+        encoding: 'utf8',
+        mode: 0o600,
+      });
+      cachedSigningSecret = generated;
+      return cachedSigningSecret;
+    } catch {
+      // Fall through to deterministic server-derived secret
+    }
+  }
+
+  // On Vercel serverless (or read-only FS), derive a consistent HMAC key across all Lambda instances.
+  const material = [
+    'vynlo-mod-hmac-v1',
+    process.env.VERCEL_PROJECT_ID || process.env.VERCEL_GIT_REPO_ID || 'vynlo-runtime',
+    FIREBASE_PROJECT_ID,
+    BOOTSTRAP_OWNER_EMAIL,
+    process.env.FIREBASE_SERVICE_ACCOUNT_JSON || '',
+    process.env.GEMINI_API_KEY || '',
+  ].join('|');
+  cachedSigningSecret = crypto.createHash('sha256').update(material, 'utf8').digest();
+  return cachedSigningSecret;
+}
+
+type TokenPrefix = 'vms' | 'vch' | 'vsu' | 'vpk';
+
+function signTokenPayload(prefix: TokenPrefix, payload: unknown): string {
+  const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sigB64 = crypto
+    .createHmac('sha256', getModSigningSecret())
+    .update(`${prefix}.${payloadB64}`, 'utf8')
+    .digest('base64url');
+  return `${prefix}.${payloadB64}.${sigB64}`;
+}
+
+function verifyTokenPayload<T>(raw: string, expectedPrefix: TokenPrefix): T | null {
+  if (!raw || typeof raw !== 'string' || raw.length > 8192) return null;
+  const parts = raw.split('.');
+  if (parts.length !== 3) return null;
+  const [prefix, payloadB64, sigB64] = parts;
+  if (prefix !== expectedPrefix || !payloadB64 || !sigB64) return null;
+
+  try {
+    const expectedSig = crypto
+      .createHmac('sha256', getModSigningSecret())
+      .update(`${prefix}.${payloadB64}`, 'utf8')
+      .digest();
+    const actualSig = Buffer.from(sigB64, 'base64url');
+    if (expectedSig.length !== actualSig.length) return null;
+    if (!crypto.timingSafeEqual(expectedSig, actualSig)) return null;
+    const decoded = Buffer.from(payloadB64, 'base64url').toString('utf8');
+    return JSON.parse(decoded) as T;
+  } catch {
+    return null;
+  }
+}
 
 function parseBoundedInt(raw: string | undefined, fallback: number, min: number, max: number): number {
   if (!raw) return fallback;
@@ -345,6 +428,11 @@ class ModeratorStore {
   private sessions = new Map<string, ActiveModSession>();
   private challenges = new Map<string, PendingChallenge>();
   private stepUpTickets = new Map<string, StepUpTicket>();
+  private consumedChallengeJtis = new Map<string, number>();
+  private consumedStepUpJtis = new Map<string, number>();
+  private revokedTokenHashes = new Map<string, number>();
+  private revokedBeforeByUid = new Map<string, number>();
+  private revokedOtherBeforeByKeepUid: { keepUid: string; cutoffMs: number } | null = null;
 
   constructor() {
     this.state = this.loadFromDisk();
@@ -775,12 +863,80 @@ class ModeratorStore {
     this.persistState();
   }
 
-  updatePasskeyUsage(credentialId: string, newCounter: number): void {
+  signPasskeyBlob(pk: StoredPasskey): string {
+    return signTokenPayload('vpk', { v: 1, pk });
+  }
+
+  importPasskeyBlobs(uid: string, blobs: unknown): StoredPasskey[] {
+    if (!Array.isArray(blobs) || blobs.length === 0) {
+      return this.getPasskeysForUser(uid);
+    }
+
+    let changed = false;
+    for (const raw of blobs.slice(0, 20)) {
+      if (typeof raw !== 'string') continue;
+      const parsed = verifyTokenPayload<{ v?: number; pk?: StoredPasskey }>(raw, 'vpk');
+      if (!parsed || parsed.v !== 1 || !parsed.pk || parsed.pk.uid !== uid) continue;
+      const incoming = parsed.pk;
+      if (
+        typeof incoming.id !== 'string' ||
+        !incoming.id ||
+        typeof incoming.publicKeyBase64 !== 'string' ||
+        !incoming.publicKeyBase64
+      ) {
+        continue;
+      }
+
+      const normalized: StoredPasskey = {
+        id: incoming.id,
+        uid,
+        label: typeof incoming.label === 'string' && incoming.label ? incoming.label.slice(0, 64) : 'Moderator Passkey',
+        publicKeyBase64: incoming.publicKeyBase64,
+        counter: typeof incoming.counter === 'number' && Number.isFinite(incoming.counter) ? incoming.counter : 0,
+        deviceType: typeof incoming.deviceType === 'string' ? incoming.deviceType : 'singleDevice',
+        backedUp: Boolean(incoming.backedUp),
+        transports: Array.isArray(incoming.transports)
+          ? incoming.transports.filter((t): t is string => typeof t === 'string')
+          : [],
+        createdAt: typeof incoming.createdAt === 'string' ? incoming.createdAt : new Date().toISOString(),
+        lastUsedAt: typeof incoming.lastUsedAt === 'string' ? incoming.lastUsedAt : undefined,
+      };
+
+      const existingIdx = this.state.passkeys.findIndex(
+        (p) => p.uid === uid && p.id === normalized.id,
+      );
+      if (existingIdx < 0) {
+        this.state.passkeys.push(normalized);
+        changed = true;
+      } else {
+        const existing = this.state.passkeys[existingIdx];
+        if (normalized.counter > existing.counter) {
+          existing.counter = normalized.counter;
+          changed = true;
+        }
+        if (
+          normalized.lastUsedAt &&
+          (!existing.lastUsedAt || normalized.lastUsedAt > existing.lastUsedAt)
+        ) {
+          existing.lastUsedAt = normalized.lastUsedAt;
+          changed = true;
+        }
+      }
+    }
+
+    if (changed) {
+      this.persistState();
+    }
+    return this.getPasskeysForUser(uid);
+  }
+
+  updatePasskeyUsage(credentialId: string, newCounter: number): StoredPasskey | null {
     const pk = this.state.passkeys.find((p) => p.id === credentialId);
-    if (!pk) return;
+    if (!pk) return null;
     pk.counter = newCounter;
     pk.lastUsedAt = new Date().toISOString();
     this.persistState();
+    return pk;
   }
 
   deletePasskey(uid: string, credentialId: string): boolean {
@@ -796,19 +952,36 @@ class ModeratorStore {
   }
 
   // ---------------------------------------------------------------------------
-  // Single-use WebAuthn Challenges
+  // Single-use WebAuthn Challenges (HMAC-signed for cross-instance Vercel support)
   // ---------------------------------------------------------------------------
   storeChallenge(entry: Omit<PendingChallenge, 'createdAt' | 'expiresAt'>): string {
     const now = Date.now();
-    // Clean stale challenges
     for (const [key, ch] of this.challenges.entries()) {
       if (ch.expiresAt <= now) this.challenges.delete(key);
     }
-    const id = crypto.randomBytes(18).toString('base64url');
+    for (const [jti, exp] of this.consumedChallengeJtis.entries()) {
+      if (exp <= now) this.consumedChallengeJtis.delete(jti);
+    }
+
+    const expiresAt = now + CHALLENGE_TTL_MS;
+    const jti = crypto.randomBytes(12).toString('base64url');
+    const id = signTokenPayload('vch', {
+      v: 1,
+      jti,
+      challenge: entry.challenge,
+      uid: entry.uid,
+      purpose: entry.purpose,
+      action: entry.action,
+      sessionHash: entry.sessionHash,
+      label: entry.label,
+      iat: now,
+      exp: expiresAt,
+    });
+
     this.challenges.set(id, {
       ...entry,
       createdAt: now,
-      expiresAt: now + CHALLENGE_TTL_MS,
+      expiresAt,
     });
     return id;
   }
@@ -818,23 +991,66 @@ class ModeratorStore {
     uid: string,
     purpose: PendingChallenge['purpose'],
   ): PendingChallenge | null {
+    const now = Date.now();
+    for (const [jti, exp] of this.consumedChallengeJtis.entries()) {
+      if (exp <= now) this.consumedChallengeJtis.delete(jti);
+    }
+
     const entry = this.challenges.get(challengeId);
-    // Always delete immediately so challenges are strictly single-use
     this.challenges.delete(challengeId);
+
+    if (challengeId.startsWith('vch.')) {
+      const payload = verifyTokenPayload<{
+        v?: number;
+        jti?: string;
+        challenge?: string;
+        uid?: string;
+        purpose?: PendingChallenge['purpose'];
+        action?: SensitiveActionId;
+        sessionHash?: string;
+        label?: string;
+        iat?: number;
+        exp?: number;
+      }>(challengeId, 'vch');
+      if (!payload || payload.v !== 1 || !payload.jti || !payload.challenge) return null;
+      if (payload.uid !== uid || payload.purpose !== purpose) return null;
+      if (typeof payload.exp !== 'number' || now > payload.exp) return null;
+      if (this.consumedChallengeJtis.has(payload.jti)) return null;
+      this.consumedChallengeJtis.set(payload.jti, payload.exp);
+      return {
+        challenge: payload.challenge,
+        uid: payload.uid,
+        purpose: payload.purpose,
+        action: payload.action,
+        sessionHash: payload.sessionHash,
+        label: payload.label,
+        createdAt: typeof payload.iat === 'number' ? payload.iat : now,
+        expiresAt: payload.exp,
+      };
+    }
+
     if (!entry) return null;
     if (entry.uid !== uid || entry.purpose !== purpose) return null;
-    if (Date.now() > entry.expiresAt) return null;
+    if (now > entry.expiresAt) return null;
     return entry;
   }
 
   // ---------------------------------------------------------------------------
-  // Server-Authoritative Moderator Sessions (60s idle + max duration)
+  // Server-Authoritative Moderator Sessions (stateless HMAC + warm idle tracking)
   // ---------------------------------------------------------------------------
   createSession(mod: StoredModerator): { token: string; session: ActiveModSession } {
     this.pruneExpiredSessions();
-    const rawToken = crypto.randomBytes(32).toString('base64url');
-    const tokenHash = sha256Hex(rawToken);
     const now = Date.now();
+    const expiresAt = now + this.state.config.maxSessionDurationMinutes * 60_000;
+    const rawToken = signTokenPayload('vms', {
+      v: 1,
+      sid: crypto.randomBytes(16).toString('base64url'),
+      uid: mod.uid,
+      email: mod.email,
+      iat: now,
+      exp: expiresAt,
+    });
+    const tokenHash = sha256Hex(rawToken);
     const session: ActiveModSession = {
       tokenHash,
       uid: mod.uid,
@@ -842,7 +1058,7 @@ class ModeratorStore {
       role: mod.role,
       createdAt: now,
       lastActivityAt: now,
-      expiresAt: now + this.state.config.maxSessionDurationMinutes * 60_000,
+      expiresAt,
       lastStepUpAt: now,
     };
     this.sessions.set(tokenHash, session);
@@ -859,20 +1075,81 @@ class ModeratorStore {
     if (!rawToken || rawToken.length < 20) {
       return { ok: false, code: 'SESSION_MISSING' };
     }
-    const tokenHash = sha256Hex(rawToken);
-    const session = this.sessions.get(tokenHash);
-    if (!session || session.uid !== uid) {
-      return { ok: false, code: 'SESSION_MISSING' };
-    }
 
     // Immediate revocation check against authoritative moderator table
     const mod = this.state.moderators.find((m) => m.uid === uid);
     if (!mod || mod.status !== 'active') {
+      const tokenHash = sha256Hex(rawToken);
       this.sessions.delete(tokenHash);
       return { ok: false, code: 'ROLE_REVOKED' };
     }
 
     const now = Date.now();
+    for (const [hash, exp] of this.revokedTokenHashes.entries()) {
+      if (exp <= now) this.revokedTokenHashes.delete(hash);
+    }
+
+    const tokenHash = sha256Hex(rawToken);
+    if (this.revokedTokenHashes.has(tokenHash)) {
+      this.sessions.delete(tokenHash);
+      return { ok: false, code: 'SESSION_MISSING' };
+    }
+
+    let session = this.sessions.get(tokenHash);
+
+    // Rehydrate HMAC-signed session token on cold/other serverless Lambda instances
+    if (!session && rawToken.startsWith('vms.')) {
+      const payload = verifyTokenPayload<{
+        v?: number;
+        sid?: string;
+        uid?: string;
+        email?: string;
+        iat?: number;
+        exp?: number;
+      }>(rawToken, 'vms');
+      if (
+        !payload ||
+        payload.v !== 1 ||
+        payload.uid !== uid ||
+        typeof payload.iat !== 'number' ||
+        typeof payload.exp !== 'number'
+      ) {
+        return { ok: false, code: 'SESSION_MISSING' };
+      }
+
+      const revokedBefore = this.revokedBeforeByUid.get(uid) ?? 0;
+      if (revokedBefore > payload.iat) {
+        return { ok: false, code: 'SESSION_MISSING' };
+      }
+      if (
+        this.revokedOtherBeforeByKeepUid &&
+        this.revokedOtherBeforeByKeepUid.keepUid !== uid &&
+        this.revokedOtherBeforeByKeepUid.cutoffMs > payload.iat
+      ) {
+        return { ok: false, code: 'SESSION_MISSING' };
+      }
+
+      if (now > payload.exp) {
+        return { ok: false, code: 'SESSION_MAX_EXPIRED' };
+      }
+
+      session = {
+        tokenHash,
+        uid: mod.uid,
+        email: mod.email,
+        role: mod.role,
+        createdAt: payload.iat,
+        lastActivityAt: now,
+        expiresAt: payload.exp,
+        lastStepUpAt: payload.iat,
+      };
+      this.sessions.set(tokenHash, session);
+    }
+
+    if (!session || session.uid !== uid) {
+      return { ok: false, code: 'SESSION_MISSING' };
+    }
+
     const idleLimitMs = this.state.config.inactivityTimeoutSeconds * 1000;
 
     if (now > session.expiresAt) {
@@ -925,8 +1202,32 @@ class ModeratorStore {
   destroySession(rawToken: string): ActiveModSession | null {
     if (!rawToken) return null;
     const tokenHash = sha256Hex(rawToken);
-    const existing = this.sessions.get(tokenHash) ?? null;
+    let existing = this.sessions.get(tokenHash) ?? null;
     this.sessions.delete(tokenHash);
+
+    const payload = rawToken.startsWith('vms.')
+      ? verifyTokenPayload<{ uid?: string; email?: string; iat?: number; exp?: number }>(rawToken, 'vms')
+      : null;
+    const revokeUntil =
+      typeof payload?.exp === 'number' && payload.exp > Date.now()
+        ? payload.exp
+        : Date.now() + MAX_SESSION_MINUTES * 60_000;
+    this.revokedTokenHashes.set(tokenHash, revokeUntil);
+
+    if (!existing && payload?.uid) {
+      const mod = this.state.moderators.find((m) => m.uid === payload.uid);
+      existing = {
+        tokenHash,
+        uid: payload.uid,
+        email: mod?.email || payload.email || '',
+        role: mod?.role || 'junior_moderator',
+        createdAt: typeof payload.iat === 'number' ? payload.iat : Date.now(),
+        lastActivityAt: Date.now(),
+        expiresAt: revokeUntil,
+        lastStepUpAt: Date.now(),
+      };
+    }
+
     // Drop any step-up tickets tied to this session
     for (const [k, t] of this.stepUpTickets.entries()) {
       if (t.sessionHash === tokenHash) this.stepUpTickets.delete(k);
@@ -935,10 +1236,12 @@ class ModeratorStore {
   }
 
   terminateSessionsForUser(uid: string): number {
+    this.revokedBeforeByUid.set(uid, Date.now());
     let count = 0;
     for (const [hash, s] of this.sessions.entries()) {
       if (s.uid === uid) {
         this.sessions.delete(hash);
+        this.revokedTokenHashes.set(hash, Math.max(s.expiresAt, Date.now() + 60_000));
         count++;
       }
     }
@@ -949,10 +1252,12 @@ class ModeratorStore {
   }
 
   terminateAllOtherSessions(keepUid: string): number {
+    this.revokedOtherBeforeByKeepUid = { keepUid, cutoffMs: Date.now() };
     let count = 0;
     for (const [hash, s] of this.sessions.entries()) {
       if (s.uid !== keepUid) {
         this.sessions.delete(hash);
+        this.revokedTokenHashes.set(hash, Math.max(s.expiresAt, Date.now() + 60_000));
         count++;
       }
     }
@@ -1003,6 +1308,7 @@ class ModeratorStore {
     for (const [hash, s] of this.sessions.entries()) {
       if (hash.startsWith(sessionId)) {
         this.sessions.delete(hash);
+        this.revokedTokenHashes.set(hash, Math.max(s.expiresAt, Date.now() + 60_000));
         for (const [k, t] of this.stepUpTickets.entries()) {
           if (t.sessionHash === hash) this.stepUpTickets.delete(k);
         }
@@ -1024,9 +1330,19 @@ class ModeratorStore {
     for (const [k, t] of this.stepUpTickets.entries()) {
       if (t.expiresAt <= now) this.stepUpTickets.delete(k);
     }
-    const raw = crypto.randomBytes(24).toString('base64url');
-    const ticketHash = sha256Hex(raw);
+    for (const [jti, exp] of this.consumedStepUpJtis.entries()) {
+      if (exp <= now) this.consumedStepUpJtis.delete(jti);
+    }
     const expiresAt = now + STEP_UP_TICKET_TTL_MS;
+    const raw = signTokenPayload('vsu', {
+      v: 1,
+      jti: crypto.randomBytes(12).toString('base64url'),
+      sessionHash,
+      uid,
+      action,
+      exp: expiresAt,
+    });
+    const ticketHash = sha256Hex(raw);
     this.stepUpTickets.set(ticketHash, {
       ticketHash,
       sessionHash,
@@ -1046,14 +1362,39 @@ class ModeratorStore {
     action: SensitiveActionId,
   ): boolean {
     if (!rawTicket || rawTicket.length < 16) return false;
+    const now = Date.now();
+    for (const [jti, exp] of this.consumedStepUpJtis.entries()) {
+      if (exp <= now) this.consumedStepUpJtis.delete(jti);
+    }
+
     const ticketHash = sha256Hex(rawTicket);
     const entry = this.stepUpTickets.get(ticketHash);
     this.stepUpTickets.delete(ticketHash);
+
+    if (rawTicket.startsWith('vsu.')) {
+      const payload = verifyTokenPayload<{
+        v?: number;
+        jti?: string;
+        sessionHash?: string;
+        uid?: string;
+        action?: SensitiveActionId;
+        exp?: number;
+      }>(rawTicket, 'vsu');
+      if (!payload || payload.v !== 1 || !payload.jti) return false;
+      if (payload.sessionHash !== sessionHash || payload.uid !== uid || payload.action !== action) {
+        return false;
+      }
+      if (typeof payload.exp !== 'number' || now > payload.exp) return false;
+      if (this.consumedStepUpJtis.has(payload.jti)) return false;
+      this.consumedStepUpJtis.set(payload.jti, payload.exp);
+      return true;
+    }
+
     if (!entry) return false;
     if (entry.sessionHash !== sessionHash || entry.uid !== uid || entry.action !== action) {
       return false;
     }
-    if (Date.now() > entry.expiresAt) return false;
+    if (now > entry.expiresAt) return false;
     return true;
   }
 

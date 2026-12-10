@@ -428,7 +428,7 @@ export async function updateNotificationPreferences(
       pushNotificationsEnabled: false,
       updatedAt: new Date().toISOString(),
     };
-    await setDoc(ref, { uid, ...next });
+    await setDoc(ref, { uid, ...next }, { merge: true });
     return next;
   } catch (err) {
     throw new Error(formatFirestoreError(err, 'Could not save notification preferences.'));

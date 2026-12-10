@@ -5,7 +5,8 @@ import {
   type PublicKeyCredentialCreationOptionsJSON,
   type PublicKeyCredentialRequestOptionsJSON,
 } from '@simplewebauthn/browser';
-import { auth } from './firebase';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { auth, db } from './firebase';
 import type {
   AccountSanctionItem,
   AuditActionResult,
@@ -137,7 +138,84 @@ export type ModUnlockResult = {
   idleRemainingMs: number;
   sessionRemainingMs: number;
   expiresAt: number;
+  signedPasskeyBlob?: string;
 };
+
+function decodePasskeyBlobId(blob: string): string | null {
+  try {
+    const parts = blob.split('.');
+    if (parts.length !== 3 || parts[0] !== 'vpk') return null;
+    const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const pad = b64.length % 4 === 0 ? '' : '='.repeat(4 - (b64.length % 4));
+    const json = atob(`${b64}${pad}`);
+    const parsed = JSON.parse(json) as { pk?: { id?: unknown } };
+    return typeof parsed?.pk?.id === 'string' && parsed.pk.id ? parsed.pk.id : null;
+  } catch {
+    return null;
+  }
+}
+
+async function loadStoredPasskeyBlobs(uid?: string): Promise<string[]> {
+  try {
+    const targetUid = uid ?? auth.currentUser?.uid;
+    if (!targetUid) return [];
+    const snap = await getDoc(doc(db, 'users', targetUid, 'private', 'notificationPrefs'));
+    if (!snap.exists()) return [];
+    const raw = snap.data()?.modPasskeyBlobs;
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .filter((item): item is string => typeof item === 'string' && item.startsWith('vpk.'))
+      .slice(0, 10);
+  } catch {
+    return [];
+  }
+}
+
+async function upsertStoredPasskeyBlob(
+  uid: string | undefined,
+  signedBlob: string | undefined,
+): Promise<void> {
+  if (!uid || !signedBlob || !signedBlob.startsWith('vpk.')) return;
+  try {
+    const existing = await loadStoredPasskeyBlobs(uid);
+    const newId = decodePasskeyBlobId(signedBlob);
+    const filtered = newId
+      ? existing.filter((b) => decodePasskeyBlobId(b) !== newId)
+      : existing.filter((b) => b !== signedBlob);
+    const nextBlobs = [...filtered, signedBlob].slice(-10);
+    await setDoc(
+      doc(db, 'users', uid, 'private', 'notificationPrefs'),
+      {
+        uid,
+        modPasskeyBlobs: nextBlobs,
+        updatedAt: new Date().toISOString(),
+      },
+      { merge: true },
+    );
+  } catch {
+    // Best-effort Firestore backup; server-local store remains active when writable
+  }
+}
+
+async function removeStoredPasskeyBlob(uid: string | undefined, passkeyId: string): Promise<void> {
+  if (!uid || !passkeyId) return;
+  try {
+    const existing = await loadStoredPasskeyBlobs(uid);
+    const nextBlobs = existing.filter((b) => decodePasskeyBlobId(b) !== passkeyId);
+    if (nextBlobs.length === existing.length) return;
+    await setDoc(
+      doc(db, 'users', uid, 'private', 'notificationPrefs'),
+      {
+        uid,
+        modPasskeyBlobs: nextBlobs,
+        updatedAt: new Date().toISOString(),
+      },
+      { merge: true },
+    );
+  } catch {
+    // Ignore best-effort cleanup error
+  }
+}
 
 async function getFirebaseIdToken(): Promise<string> {
   const user = auth.currentUser;
@@ -270,7 +348,30 @@ export function formatWebAuthnError(err: unknown): {
 
 export async function checkModEligibility(): Promise<ModEligibilityResponse> {
   try {
-    return await modFetch<ModEligibilityResponse>('/eligibility');
+    const res = await modFetch<ModEligibilityResponse>('/eligibility');
+    if (!res.eligible) return res;
+
+    const blobs = await loadStoredPasskeyBlobs(res.uid);
+    if (blobs.length > 0 && (!res.hasPasskey || res.passkeyCount < blobs.length)) {
+      try {
+        const hydrated = await modFetch<{
+          hasPasskey: boolean;
+          passkeyCount: number;
+          passkeys: ModPasskeySummary[];
+        }>('/passkeys/hydrate', {
+          method: 'POST',
+          body: { blobs },
+        });
+        return {
+          ...res,
+          hasPasskey: hydrated.hasPasskey || res.hasPasskey,
+          passkeyCount: Math.max(res.passkeyCount, hydrated.passkeyCount),
+        };
+      } catch {
+        // Fallback to direct eligibility response
+      }
+    }
+    return res;
   } catch {
     return { eligible: false };
   }
@@ -287,12 +388,14 @@ export type RegisterPasskeyResult =
       idleRemainingMs: number;
       sessionRemainingMs: number;
       expiresAt: number;
+      signedPasskeyBlob?: string;
       passkey: ModPasskeySummary;
     }
   | {
       registered: true;
       autoUnlocked?: false;
       requireVerification?: boolean;
+      signedPasskeyBlob?: string;
       passkey: ModPasskeySummary;
     };
 
@@ -307,22 +410,28 @@ export async function registerModeratorPasskey(
       'WEBAUTHN_UNSUPPORTED',
     );
   }
+  const passkeyBlobs = await loadStoredPasskeyBlobs();
   const start = await modFetch<{
     challengeId: string;
     options: PublicKeyCredentialCreationOptionsJSON;
   }>('/passkey/register/options', {
     method: 'POST',
-    body: { label },
+    body: { label, passkeyBlobs },
     sessionToken: existingSessionToken,
   });
 
   const attestation = await startRegistration({ optionsJSON: start.options });
 
-  return modFetch('/passkey/register/verify', {
+  const result = await modFetch<RegisterPasskeyResult>('/passkey/register/verify', {
     method: 'POST',
     body: { challengeId: start.challengeId, response: attestation },
     sessionToken: existingSessionToken,
   });
+
+  if (result.registered && result.signedPasskeyBlob) {
+    await upsertStoredPasskeyBlob(auth.currentUser?.uid, result.signedPasskeyBlob);
+  }
+  return result;
 }
 
 export async function unlockWithPasskey(): Promise<ModUnlockResult> {
@@ -333,24 +442,31 @@ export async function unlockWithPasskey(): Promise<ModUnlockResult> {
       'WEBAUTHN_UNSUPPORTED',
     );
   }
+  const passkeyBlobs = await loadStoredPasskeyBlobs();
   const start = await modFetch<{
     challengeId: string;
     options: PublicKeyCredentialRequestOptionsJSON;
   }>('/passkey/auth/options', {
     method: 'POST',
-    body: { purpose: 'unlock' },
+    body: { purpose: 'unlock', passkeyBlobs },
   });
 
   const assertion = await startAuthentication({ optionsJSON: start.options });
 
-  return modFetch<ModUnlockResult>('/passkey/auth/verify', {
+  const result = await modFetch<ModUnlockResult>('/passkey/auth/verify', {
     method: 'POST',
     body: {
       challengeId: start.challengeId,
       purpose: 'unlock',
       response: assertion,
+      passkeyBlobs,
     },
   });
+
+  if (result.verified && result.signedPasskeyBlob) {
+    void upsertStoredPasskeyBlob(auth.currentUser?.uid, result.signedPasskeyBlob);
+  }
+  return result;
 }
 
 export async function verifyStepUpWithPasskey(
@@ -364,26 +480,37 @@ export async function verifyStepUpWithPasskey(
       'WEBAUTHN_UNSUPPORTED',
     );
   }
+  const passkeyBlobs = await loadStoredPasskeyBlobs();
   const start = await modFetch<{
     challengeId: string;
     options: PublicKeyCredentialRequestOptionsJSON;
   }>('/passkey/auth/options', {
     method: 'POST',
-    body: { purpose: 'step_up', action },
+    body: { purpose: 'step_up', action, passkeyBlobs },
     sessionToken,
   });
 
   const assertion = await startAuthentication({ optionsJSON: start.options });
 
-  return modFetch<{ stepUpTicket: string; expiresAt: number }>('/passkey/auth/verify', {
+  const result = await modFetch<{
+    stepUpTicket: string;
+    expiresAt: number;
+    signedPasskeyBlob?: string;
+  }>('/passkey/auth/verify', {
     method: 'POST',
     body: {
       challengeId: start.challengeId,
       purpose: 'step_up',
       response: assertion,
+      passkeyBlobs,
     },
     sessionToken,
   });
+
+  if (result.signedPasskeyBlob) {
+    void upsertStoredPasskeyBlob(auth.currentUser?.uid, result.signedPasskeyBlob);
+  }
+  return { stepUpTicket: result.stepUpTicket, expiresAt: result.expiresAt };
 }
 
 export async function pingModSession(sessionToken: string): Promise<{
@@ -413,6 +540,20 @@ export async function fetchModOverview(sessionToken: string): Promise<ModOvervie
 export async function fetchMyPasskeys(
   sessionToken: string,
 ): Promise<{ passkeys: ModPasskeySummary[] }> {
+  const blobs = await loadStoredPasskeyBlobs();
+  if (blobs.length > 0) {
+    try {
+      const hydrated = await modFetch<{ passkeys: ModPasskeySummary[] }>('/passkeys/hydrate', {
+        method: 'POST',
+        body: { blobs },
+      });
+      if (hydrated.passkeys.length > 0) {
+        return { passkeys: hydrated.passkeys };
+      }
+    } catch {
+      // Fall through to GET /passkeys
+    }
+  }
   return modFetch('/passkeys', { sessionToken });
 }
 
@@ -420,10 +561,17 @@ export async function deleteMyPasskey(
   sessionToken: string,
   passkeyId: string,
 ): Promise<{ removed: true; passkeys: ModPasskeySummary[] }> {
-  return modFetch(`/passkeys/${encodeURIComponent(passkeyId)}`, {
-    method: 'DELETE',
-    sessionToken,
-  });
+  const passkeyBlobs = await loadStoredPasskeyBlobs();
+  const res = await modFetch<{ removed: true; passkeys: ModPasskeySummary[] }>(
+    `/passkeys/${encodeURIComponent(passkeyId)}`,
+    {
+      method: 'DELETE',
+      body: { passkeyBlobs },
+      sessionToken,
+    },
+  );
+  await removeStoredPasskeyBlob(auth.currentUser?.uid, passkeyId);
+  return res;
 }
 
 export async function fetchModReports(

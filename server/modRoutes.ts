@@ -47,6 +47,7 @@ import {
   modStore,
   type ActiveModSession,
   type StoredModerator,
+  type StoredPasskey,
 } from './modStore.ts';
 
 type ModAuthedRequest = Request & {
@@ -633,11 +634,25 @@ export function createModRouter(): express.Router {
   // All routes below require verified Firebase ID token + active moderator role
   router.use(requireModeratorIdentity);
 
+  // Hydrate server passkey cache on stateless serverless instances using server-HMAC-signed blobs
+  router.post('/passkeys/hydrate', (req: ModAuthedRequest, res: Response) => {
+    const mod = req.moderator!;
+    const passkeys = modStore.importPasskeyBlobs(mod.uid, req.body?.blobs);
+    res.status(200).json({
+      hasPasskey: passkeys.length > 0,
+      passkeyCount: passkeys.length,
+      passkeys: modStore.listPasskeySummaries(mod.uid),
+    });
+  });
+
   // ---------------------------------------------------------------------------
   // 2. WebAuthn Passkey Registration (Public Key Only, Stored Server-Side)
   // ---------------------------------------------------------------------------
   router.post('/passkey/register/options', async (req: ModAuthedRequest, res: Response) => {
     const mod = req.moderator!;
+    if (req.body?.passkeyBlobs !== undefined) {
+      modStore.importPasskeyBlobs(mod.uid, req.body.passkeyBlobs);
+    }
     const existingPasskeys = modStore.getPasskeysForUser(mod.uid);
 
     // If user already has a passkey, require an active unlocked session to add another
@@ -691,7 +706,7 @@ export function createModRouter(): express.Router {
 
   router.post('/passkey/register/verify', async (req: ModAuthedRequest, res: Response) => {
     const mod = req.moderator!;
-    const challengeId = sanitizeText(req.body?.challengeId, 128);
+    const challengeId = sanitizeText(req.body?.challengeId, 2048);
     const response = req.body?.response as RegistrationResponseJSON | undefined;
 
     if (!challengeId || !response || typeof response !== 'object') {
@@ -749,7 +764,7 @@ export function createModRouter(): express.Router {
       const nowIso = new Date().toISOString();
       const label = pending.label || 'Moderator Passkey';
 
-      modStore.savePasskey({
+      const savedPasskey: StoredPasskey = {
         id: credential.id,
         uid: mod.uid,
         label,
@@ -759,7 +774,9 @@ export function createModRouter(): express.Router {
         backedUp: credentialBackedUp,
         transports: Array.isArray(credential.transports) ? credential.transports : [],
         createdAt: nowIso,
-      });
+      };
+      modStore.savePasskey(savedPasskey);
+      const signedPasskeyBlob = modStore.signPasskeyBlob(savedPasskey);
 
       modStore.appendAudit({
         actorUid: mod.uid,
@@ -807,6 +824,7 @@ export function createModRouter(): express.Router {
           idleRemainingMs: cfg.inactivityTimeoutSeconds * 1000,
           sessionRemainingMs: session.expiresAt - Date.now(),
           expiresAt: session.expiresAt,
+          signedPasskeyBlob,
           passkey: {
             id: credential.id,
             label,
@@ -821,6 +839,7 @@ export function createModRouter(): express.Router {
       res.status(200).json({
         registered: true,
         autoUnlocked: false,
+        signedPasskeyBlob,
         passkey: {
           id: credential.id,
           label,
@@ -853,6 +872,9 @@ export function createModRouter(): express.Router {
   // ---------------------------------------------------------------------------
   router.post('/passkey/auth/options', async (req: ModAuthedRequest, res: Response) => {
     const mod = req.moderator!;
+    if (req.body?.passkeyBlobs !== undefined) {
+      modStore.importPasskeyBlobs(mod.uid, req.body.passkeyBlobs);
+    }
     const passkeys = modStore.getPasskeysForUser(mod.uid);
     if (passkeys.length === 0) {
       res.status(400).json({
@@ -911,7 +933,7 @@ export function createModRouter(): express.Router {
 
   router.post('/passkey/auth/verify', async (req: ModAuthedRequest, res: Response) => {
     const mod = req.moderator!;
-    const challengeId = sanitizeText(req.body?.challengeId, 128);
+    const challengeId = sanitizeText(req.body?.challengeId, 2048);
     const purpose = req.body?.purpose === 'step_up' ? 'step_up' : 'unlock';
     const response = req.body?.response as AuthenticationResponseJSON | undefined;
 
@@ -938,6 +960,9 @@ export function createModRouter(): express.Router {
       return;
     }
 
+    if (req.body?.passkeyBlobs !== undefined) {
+      modStore.importPasskeyBlobs(mod.uid, req.body.passkeyBlobs);
+    }
     const stored = modStore.getPasskeyById(mod.uid, response.id);
     if (!stored) {
       modStore.appendAudit({
@@ -989,7 +1014,11 @@ export function createModRouter(): express.Router {
         return;
       }
 
-      modStore.updatePasskeyUsage(stored.id, verification.authenticationInfo.newCounter);
+      const updatedPasskey = modStore.updatePasskeyUsage(
+        stored.id,
+        verification.authenticationInfo.newCounter,
+      );
+      const signedPasskeyBlob = updatedPasskey ? modStore.signPasskeyBlob(updatedPasskey) : undefined;
 
       if (purpose === 'step_up') {
         if (!pending.sessionHash || !pending.action) {
@@ -1013,7 +1042,13 @@ export function createModRouter(): express.Router {
           result: 'success',
           summary: `Completed fresh passkey verification for "${SENSITIVE_ACTION_LABELS[pending.action]}".`,
         });
-        res.status(200).json({ verified: true, stepUpTicket: ticket, expiresAt, action: pending.action });
+        res.status(200).json({
+          verified: true,
+          stepUpTicket: ticket,
+          expiresAt,
+          action: pending.action,
+          signedPasskeyBlob,
+        });
         return;
       }
 
@@ -1041,6 +1076,7 @@ export function createModRouter(): express.Router {
         idleRemainingMs: cfg.inactivityTimeoutSeconds * 1000,
         sessionRemainingMs: session.expiresAt - Date.now(),
         expiresAt: session.expiresAt,
+        signedPasskeyBlob,
       });
     } catch (err) {
       modStore.appendAudit({
@@ -1109,6 +1145,9 @@ export function createModRouter(): express.Router {
   router.delete('/passkeys/:id', (req: ModAuthedRequest, res: Response) => {
     const mod = req.moderator!;
     const passkeyId = sanitizeText(req.params.id, 256);
+    if (req.body?.passkeyBlobs !== undefined) {
+      modStore.importPasskeyBlobs(mod.uid, req.body.passkeyBlobs);
+    }
     const list = modStore.getPasskeysForUser(mod.uid);
     if (list.length <= 1) {
       res.status(400).json({

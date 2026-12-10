@@ -775,6 +775,15 @@ export function ModeratorPage() {
     try {
       const res = await registerModeratorPasskey(passkeyLabel.trim() || 'Primary passkey');
       if (res.registered && res.autoUnlocked) {
+        setEligibility((prev) =>
+          prev && prev.eligible
+            ? {
+                ...prev,
+                hasPasskey: true,
+                passkeyCount: Math.max(1, prev.passkeyCount + 1),
+              }
+            : prev,
+        );
         activateSession({
           uid: eligibility.uid,
           sessionToken: res.sessionToken,
@@ -810,6 +819,11 @@ export function ModeratorPage() {
     setShowIframeHint(false);
     try {
       const res = await unlockWithPasskey();
+      setEligibility((prev) =>
+        prev && prev.eligible
+          ? { ...prev, hasPasskey: true, passkeyCount: Math.max(1, prev.passkeyCount) }
+          : prev,
+      );
       activateSession({
         uid: eligibility.uid,
         sessionToken: res.sessionToken,
