@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { doc, getDoc } from 'firebase/firestore';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -46,6 +47,8 @@ import { StudyWhiteboardPanel } from '../components/study/StudyWhiteboardPanel';
 import type { AvatarColorId, AvatarPresetId } from '../lib/validation';
 import { useAuth } from '../contexts/AuthContext';
 import { AmbientAudioEngine, type AmbientChannelId } from '../lib/ambientAudio';
+import { db } from '../lib/firebase';
+import { emitNotificationEvent, extractMentionedUsernames } from '../lib/notificationApi';
 import {
   endStudyRoomEarly,
   fetchStudyRoomAccess,
@@ -1218,6 +1221,7 @@ export function StudyRoomPage() {
     pendingKnocks: snapshot.pendingKnocks,
     typingUsers,
     currentUid,
+    currentUsername: profile?.username || currentUsernameRef.current || undefined,
     isHost,
     isStaff,
     activeTab: sideTab,
@@ -1228,8 +1232,46 @@ export function StudyRoomPage() {
         setChatPreviews([]);
       }
     },
-    onSendMessage: (text: string, opts: { replyToId?: string; isQuestion: boolean }) =>
-      sendWs({ type: 'chat:send', id: makeClientId('msg'), text, ...opts }),
+    onSendMessage: (text: string, opts: { replyToId?: string; isQuestion: boolean }) => {
+      const msgId = makeClientId('msg');
+      sendWs({ type: 'chat:send', id: msgId, text, ...opts });
+      const handles = extractMentionedUsernames(text);
+      if (handles.length > 0 && roomId) {
+        const actorUsername = profile?.username || currentUsernameRef.current || 'student';
+        const actorLabel = profile?.displayName || `@${actorUsername}`;
+        void Promise.allSettled(
+          handles.map(async (handle) => {
+            if (handle === actorUsername.toLowerCase()) return;
+            const memberMatch = snapshot.members.find(
+              (m) => m.username.toLowerCase() === handle,
+            );
+            let targetUid = memberMatch?.uid ?? '';
+            if (!targetUid) {
+              const snap = await getDoc(doc(db, 'usernames', handle));
+              if (!snap.exists()) return;
+              targetUid = String(snap.data()?.uid ?? '').trim();
+            }
+            if (!targetUid || targetUid === currentUid) return;
+            await emitNotificationEvent({
+              recipientId: targetUid,
+              actorUsername,
+              actorDisplayName: profile?.displayName,
+              actorAvatarColor: profile?.avatarColor,
+              actorAvatarPreset: profile?.avatarPreset,
+              actorAvatarUrl: profile?.avatarUrl,
+              type: 'mention',
+              title: 'You were mentioned in a study group',
+              message: `${actorLabel} mentioned you in ${snapshot.title}`,
+              previewText: text.slice(0, 140),
+              targetType: 'study_group',
+              targetId: roomId,
+              targetUrl: `/study/${encodeURIComponent(roomId)}`,
+              idempotencyKey: `mention:sg:${roomId}:${msgId}:${targetUid}`,
+            });
+          }),
+        );
+      }
+    },
     onTyping: (typing: boolean) => sendWs({ type: 'chat:typing', typing }),
     onReact: (messageId: string, emoji: string) =>
       sendWs({ type: 'chat:react', messageId, emoji }),

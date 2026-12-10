@@ -940,7 +940,7 @@ export async function createPost(
         };
 
     void notifyMentionedUsers({
-      text: `${cleanTitle} ${cleanContent}`,
+      text: `${cleanTitle} ${cleanContent} ${cleanWhatITried}`.trim(),
       actor: {
         uid: profile.uid,
         username: profile.username,

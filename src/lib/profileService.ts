@@ -318,6 +318,17 @@ export async function loadUserRecords(uid: string): Promise<{
     handleFirestoreError(error, OperationType.GET, privatePath);
   }
 
+  if (profile) {
+    const exact = await fetchExactFollowCounts(uid);
+    if (exact.followerCount !== null || exact.followingCount !== null) {
+      profile = {
+        ...profile,
+        followerCount: exact.followerCount ?? profile.followerCount,
+        followingCount: exact.followingCount ?? profile.followingCount,
+      };
+    }
+  }
+
   return { profile, privateAccount };
 }
 
@@ -764,6 +775,31 @@ function isPermissionDeniedError(error: unknown): boolean {
   );
 }
 
+/**
+ * Reads exact follower & following counts from the ground-truth subcollections
+ * within the Firestore rule query bound (`limit(50)`). Returns `null` for a side
+ * if the user has 50+ edges (or if private/blocked), preserving the stored field.
+ */
+export async function fetchExactFollowCounts(
+  uid: string,
+): Promise<{ followerCount: number | null; followingCount: number | null }> {
+  if (!uid) return { followerCount: null, followingCount: null };
+
+  const [followersRes, followingRes] = await Promise.all([
+    getDocs(query(collection(db, 'profiles', uid, 'followers'), limit(50)))
+      .then((snap) => (snap.size < 50 ? snap.size : null))
+      .catch(() => null),
+    getDocs(query(collection(db, 'profiles', uid, 'following'), limit(50)))
+      .then((snap) => (snap.size < 50 ? snap.size : null))
+      .catch(() => null),
+  ]);
+
+  return {
+    followerCount: followersRes,
+    followingCount: followingRes,
+  };
+}
+
 export async function followUser(
   me: StudentProfile,
   target: StudentProfile,
@@ -861,7 +897,21 @@ export async function followUser(
       });
     }
 
-    return result;
+    const [exactTarget, exactMe] = await Promise.all([
+      fetchExactFollowCounts(target.uid),
+      fetchExactFollowCounts(me.uid),
+    ]);
+
+    return {
+      followerCount:
+        exactTarget.followerCount !== null
+          ? Math.max(1, exactTarget.followerCount)
+          : result.followerCount,
+      followingCount:
+        exactMe.followingCount !== null
+          ? Math.max(1, exactMe.followingCount)
+          : result.followingCount,
+    };
   } catch (error) {
     if (error instanceof ProfileInteractionError) throw error;
     handleFirestoreError(error, OperationType.WRITE, `profiles/${target.uid}/followers/${me.uid}`);
@@ -882,7 +932,7 @@ export async function unfollowUser(
   const followingEdgeRef = doc(db, 'profiles', myUid, 'following', targetUid);
 
   try {
-    return await runTransaction(db, async (transaction) => {
+    const txResult = await runTransaction(db, async (transaction) => {
       const [mySnap, targetSnap, followerSnap, followingSnap] = await Promise.all([
         transaction.get(myProfileRef),
         transaction.get(targetProfileRef),
@@ -933,14 +983,51 @@ export async function unfollowUser(
         followingCount: nextFollowing,
       };
     });
+
+    const [exactTarget, exactMe] = await Promise.all([
+      fetchExactFollowCounts(targetUid),
+      fetchExactFollowCounts(myUid),
+    ]);
+
+    return {
+      followerCount: exactTarget.followerCount ?? txResult.followerCount,
+      followingCount: exactMe.followingCount ?? txResult.followingCount,
+    };
   } catch (error) {
     if (error instanceof ProfileInteractionError) throw error;
 
-    // Fallback when target profile became private, blocked viewer, has out-of-sync counters,
-    // or fails full-document schema validation on update: delete both follow edges directly
-    // (explicitly permitted by followers/following delete rules) and decrement own followingCount.
+    // Fallback when combined transaction hits permission-denied (for example if myProfileRef
+    // counter was out of sync or target profile became private): first try the 2-doc target
+    // transaction so target's followerCount still decrements atomically when allowed, then
+    // fall back to direct edge deletion.
     if (isPermissionDeniedError(error)) {
-      await deleteDoc(followerEdgeRef).catch(() => undefined);
+      let targetTxSucceeded = false;
+      try {
+        await runTransaction(db, async (transaction) => {
+          const [targetSnap, followerSnap] = await Promise.all([
+            transaction.get(targetProfileRef),
+            transaction.get(followerEdgeRef),
+          ]);
+          if (!followerSnap.exists()) return;
+          transaction.delete(followerEdgeRef);
+          const currentFollowers = Math.max(
+            0,
+            targetSnap.exists() && typeof targetSnap.data().followerCount === 'number'
+              ? Math.floor(targetSnap.data().followerCount)
+              : 0,
+          );
+          if (targetSnap.exists() && currentFollowers > 0) {
+            transaction.update(targetProfileRef, { followerCount: currentFollowers - 1 });
+          }
+        });
+        targetTxSucceeded = true;
+      } catch {
+        targetTxSucceeded = false;
+      }
+
+      if (!targetTxSucceeded) {
+        await deleteDoc(followerEdgeRef).catch(() => undefined);
+      }
 
       let followingCount = 0;
       try {
@@ -980,17 +1067,27 @@ export async function unfollowUser(
         }
       }
 
-      let followerCount: number | null = null;
-      try {
-        const targetSnap = await getDoc(targetProfileRef);
-        if (targetSnap.exists() && typeof targetSnap.data().followerCount === 'number') {
-          followerCount = Math.max(0, Math.floor(targetSnap.data().followerCount));
+      const [exactTarget, exactMe] = await Promise.all([
+        fetchExactFollowCounts(targetUid),
+        fetchExactFollowCounts(myUid),
+      ]);
+
+      let followerCount: number | null = exactTarget.followerCount;
+      if (followerCount === null) {
+        try {
+          const targetSnap = await getDoc(targetProfileRef);
+          if (targetSnap.exists() && typeof targetSnap.data().followerCount === 'number') {
+            followerCount = Math.max(0, Math.floor(targetSnap.data().followerCount));
+          }
+        } catch {
+          followerCount = null;
         }
-      } catch {
-        followerCount = null;
       }
 
-      return { followerCount, followingCount };
+      return {
+        followerCount,
+        followingCount: exactMe.followingCount ?? followingCount,
+      };
     }
 
     handleFirestoreError(error, OperationType.DELETE, `profiles/${targetUid}/followers/${myUid}`);

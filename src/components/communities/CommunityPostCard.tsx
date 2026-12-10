@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowUpRight,
@@ -29,6 +29,7 @@ import {
   type CommunityPost,
   type CommunityRole,
 } from '../../lib/communityTypes';
+import { renderTextWithMentions, textMentionsUsername } from '../../lib/mentionHighlight';
 import type { MentionCandidate } from '../../lib/mentionSearch';
 import type { StudentProfile } from '../../lib/profileService';
 import { RichTextRenderer } from '../feed/RichTextRenderer';
@@ -48,30 +49,6 @@ function formatRelativeIso(iso: string): string {
   const days = Math.floor(hrs / 24);
   if (days < 7) return `${days}d ago`;
   return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-}
-
-function renderWithMentions(text: string): ReactNode[] {
-  const parts: ReactNode[] = [];
-  const regex = /(^|[^\w@.])@([a-zA-Z0-9._-]{2,24})/g;
-  let lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = regex.exec(text)) !== null) {
-    const [full, prefix, handle] = match;
-    const mentionStart = match.index + prefix.length;
-    if (mentionStart > lastIndex) parts.push(text.slice(lastIndex, mentionStart));
-    parts.push(
-      <Link
-        key={`${mentionStart}-${handle}`}
-        to={`/u/${encodeURIComponent(handle.toLowerCase())}`}
-        className="font-medium text-cobalt-700 hover:underline dark:text-cobalt-400"
-      >
-        @{handle}
-      </Link>,
-    );
-    lastIndex = match.index + full.length;
-  }
-  if (lastIndex < text.length) parts.push(text.slice(lastIndex));
-  return parts;
 }
 
 const POST_TYPE_TEXT: Record<CommunityPost['type'], string> = {
@@ -276,9 +253,20 @@ export function CommunityPostCard({
   const hasVoted = post.viewerVotedOptionIds.length > 0;
   const pollClosed = Boolean(poll?.closesAt && Date.parse(poll.closesAt) <= Date.now());
   const showPollResults = hasVoted || pollClosed;
+  const mentionsViewer =
+    textMentionsUsername(post.title, viewerProfile.username) ||
+    textMentionsUsername(post.content, viewerProfile.username) ||
+    textMentionsUsername(post.formattedContent, viewerProfile.username) ||
+    textMentionsUsername(post.whatITried, viewerProfile.username);
 
   return (
-    <article className="rounded-2xl border border-slate-200/90 bg-white p-5 transition-colors hover:border-slate-300/90 dark:border-slate-800 dark:bg-[#0D1321] dark:hover:border-slate-700/90">
+    <article
+      className={`rounded-2xl border p-5 transition-colors ${
+        mentionsViewer
+          ? 'border-amber-200/80 border-l-[3px] border-l-amber-400 bg-amber-50/35 hover:border-amber-300/90 dark:border-amber-500/25 dark:border-l-amber-400/80 dark:bg-amber-500/[0.06] dark:hover:border-amber-500/40'
+          : 'border-slate-200/90 bg-white hover:border-slate-300/90 dark:border-slate-800 dark:bg-[#0D1321] dark:hover:border-slate-700/90'
+      }`}
+    >
       {/* Reddit-style community origin bar when cross-posted to the public main feed */}
       {showCommunitySource && (
         <div className="mb-3 flex items-center justify-between gap-2 border-b border-slate-100 pb-2.5 dark:border-slate-800/80">
@@ -460,12 +448,17 @@ export function CommunityPostCard({
       {/* Title & body */}
       {post.title && (
         <h3 className="mt-3 font-display text-base font-bold tracking-[-0.01em] text-slate-950 dark:text-slate-50">
-          {post.title}
+          {renderTextWithMentions(post.title, viewerProfile.username, {
+            keyPrefix: `cp-title-${post.id}`,
+          })}
         </h3>
       )}
       {post.formattedContent && (
         <div className="mt-2 text-sm leading-relaxed text-slate-700 dark:text-slate-300">
-          <RichTextRenderer content={post.formattedContent} />
+          <RichTextRenderer
+            content={post.formattedContent}
+            highlightUsername={viewerProfile.username}
+          />
         </div>
       )}
 
@@ -476,7 +469,9 @@ export function CommunityPostCard({
             What I tried
           </p>
           <p className="mt-1 whitespace-pre-wrap text-xs leading-relaxed text-slate-700 dark:text-slate-300">
-            {post.whatITried}
+            {renderTextWithMentions(post.whatITried, viewerProfile.username, {
+              keyPrefix: `cp-what-${post.id}`,
+            })}
           </p>
         </div>
       )}
@@ -704,6 +699,7 @@ export function CommunityPostCard({
             <ul className="space-y-3">
               {rootComments.map((c) => {
                 const isAccepted = post.acceptedCommentId === c.id;
+                const cMentionsViewer = textMentionsUsername(c.content, viewerProfile.username);
                 const replies = repliesByParent.get(c.id) ?? [];
                 return (
                   <li key={c.id} className="space-y-2">
@@ -711,7 +707,9 @@ export function CommunityPostCard({
                       className={`flex items-start gap-2.5 rounded-xl p-2.5 ${
                         isAccepted
                           ? 'border border-emerald-200 bg-emerald-50/60 dark:border-emerald-500/30 dark:bg-emerald-950/30'
-                          : 'bg-slate-50/70 dark:bg-slate-900/50'
+                          : cMentionsViewer
+                            ? 'border border-amber-200/80 border-l-[3px] border-l-amber-400 bg-amber-50/45 dark:border-amber-500/25 dark:border-l-amber-400/80 dark:bg-amber-500/[0.07]'
+                            : 'bg-slate-50/70 dark:bg-slate-900/50'
                       }`}
                     >
                       <StudentAvatar
@@ -747,7 +745,9 @@ export function CommunityPostCard({
                           )}
                         </div>
                         <p className="mt-1 whitespace-pre-wrap break-words text-xs leading-relaxed text-slate-700 dark:text-slate-300">
-                          {renderWithMentions(c.content)}
+                          {renderTextWithMentions(c.content, viewerProfile.username, {
+                            keyPrefix: `cc-${c.id}`,
+                          })}
                         </p>
                         <div className="mt-1.5 flex flex-wrap items-center gap-x-3 text-[11px] text-slate-500 dark:text-slate-400">
                           {viewerIsApproved && !viewerPostingRestricted && (
@@ -807,53 +807,65 @@ export function CommunityPostCard({
                     {/* Nested replies */}
                     {replies.length > 0 && (
                       <ul className="ml-8 space-y-2">
-                        {replies.map((r) => (
-                          <li
-                            key={r.id}
-                            className="flex items-start gap-2 rounded-lg bg-slate-50/50 p-2 dark:bg-slate-900/35"
-                          >
-                            <StudentAvatar
-                              uid={r.authorId}
-                              username={r.authorUsername}
-                              color={r.authorAvatarColor}
-                              preset={r.authorAvatarPreset}
-                              imageUrl={r.authorAvatarUrl}
-                              size="xs"
-                            />
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1.5 text-xs">
-                                <Link
-                                  to={`/u/${encodeURIComponent(r.authorUsername.toLowerCase())}`}
-                                  className="font-semibold text-slate-900 hover:underline dark:text-slate-100"
-                                >
-                                  @{r.authorUsername}
-                                </Link>
-                                <RoleBadge
-                                  uid={r.authorId}
-                                  communityRole={r.authorRole}
-                                  customRole={r.authorCustomRole}
-                                  inCommunity={!showCommunitySource}
-                                  size="xs"
-                                />
-                                <span className="text-[11px] text-slate-400">
-                                  {formatRelativeIso(r.createdAt)}
-                                </span>
+                        {replies.map((r) => {
+                          const rMentionsViewer = textMentionsUsername(
+                            r.content,
+                            viewerProfile.username,
+                          );
+                          return (
+                            <li
+                              key={r.id}
+                              className={`flex items-start gap-2 rounded-lg p-2 ${
+                                rMentionsViewer
+                                  ? 'border border-amber-200/80 border-l-[3px] border-l-amber-400 bg-amber-50/45 dark:border-amber-500/25 dark:border-l-amber-400/80 dark:bg-amber-500/[0.07]'
+                                  : 'bg-slate-50/50 dark:bg-slate-900/35'
+                              }`}
+                            >
+                              <StudentAvatar
+                                uid={r.authorId}
+                                username={r.authorUsername}
+                                color={r.authorAvatarColor}
+                                preset={r.authorAvatarPreset}
+                                imageUrl={r.authorAvatarUrl}
+                                size="xs"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5 text-xs">
+                                  <Link
+                                    to={`/u/${encodeURIComponent(r.authorUsername.toLowerCase())}`}
+                                    className="font-semibold text-slate-900 hover:underline dark:text-slate-100"
+                                  >
+                                    @{r.authorUsername}
+                                  </Link>
+                                  <RoleBadge
+                                    uid={r.authorId}
+                                    communityRole={r.authorRole}
+                                    customRole={r.authorCustomRole}
+                                    inCommunity={!showCommunitySource}
+                                    size="xs"
+                                  />
+                                  <span className="text-[11px] text-slate-400">
+                                    {formatRelativeIso(r.createdAt)}
+                                  </span>
+                                </div>
+                                <p className="mt-0.5 whitespace-pre-wrap break-words text-xs text-slate-700 dark:text-slate-300">
+                                  {renderTextWithMentions(r.content, viewerProfile.username, {
+                                    keyPrefix: `cr-${r.id}`,
+                                  })}
+                                </p>
+                                {(r.authorId === viewerProfile.uid || isMod) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleDeleteComment(r.id)}
+                                    className="mt-1 text-[11px] text-rose-600 hover:underline dark:text-rose-400"
+                                  >
+                                    Delete
+                                  </button>
+                                )}
                               </div>
-                              <p className="mt-0.5 whitespace-pre-wrap break-words text-xs text-slate-700 dark:text-slate-300">
-                                {renderWithMentions(r.content)}
-                              </p>
-                              {(r.authorId === viewerProfile.uid || isMod) && (
-                                <button
-                                  type="button"
-                                  onClick={() => void handleDeleteComment(r.id)}
-                                  className="mt-1 text-[11px] text-rose-600 hover:underline dark:text-rose-400"
-                                >
-                                  Delete
-                                </button>
-                              )}
-                            </div>
-                          </li>
-                        ))}
+                            </li>
+                          );
+                        })}
                       </ul>
                     )}
                   </li>

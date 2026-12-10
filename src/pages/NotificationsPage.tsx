@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
@@ -176,6 +176,7 @@ export function NotificationsPage() {
   const [markingAll, setMarkingAll] = useState(false);
   const [clearingRead, setClearingRead] = useState(false);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+  const autoMarkingRef = useRef(false);
 
   const loadPage = useCallback(
     async (tab: NotificationTab, opts?: { silent?: boolean }) => {
@@ -183,6 +184,24 @@ export function NotificationsPage() {
       setError(null);
       try {
         const res = await fetchNotificationsPage({ tab, limit: 20 });
+        if (!showPreferences && res.unreadCount > 0 && !autoMarkingRef.current) {
+          autoMarkingRef.current = true;
+          setItems(res.items.map((n) => ({ ...n, isRead: true })));
+          setNextCursor(res.nextCursor);
+          setHasMore(res.hasMore);
+          setTabCounts({ ...res.tabCounts, unread: 0 });
+          setUnreadCount(0);
+          void markAllNotificationsRead()
+            .then(({ unreadCount: nextUnread }) => {
+              setUnreadCount(nextUnread);
+              setTabCounts((prev) => ({ ...prev, unread: Math.max(0, nextUnread) }));
+            })
+            .catch(() => undefined)
+            .finally(() => {
+              autoMarkingRef.current = false;
+            });
+          return;
+        }
         setItems(res.items);
         setNextCursor(res.nextCursor);
         setHasMore(res.hasMore);
@@ -194,7 +213,7 @@ export function NotificationsPage() {
         if (!opts?.silent) setLoading(false);
       }
     },
-    [setUnreadCount],
+    [setUnreadCount, showPreferences],
   );
 
   useEffect(() => {

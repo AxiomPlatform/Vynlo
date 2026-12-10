@@ -53,6 +53,7 @@ import { primeProfileCache } from '../../lib/profileCache';
 import {
   blockUser,
   checkIsFollowing,
+  fetchExactFollowCounts,
   followUser,
   formatJoinDate,
   getDisplayTitle,
@@ -221,16 +222,38 @@ export function StudentProfileView({
     return () => document.removeEventListener('mousedown', onDocClick);
   }, [moreMenuOpen]);
 
-  // Check follow status when viewing another student
+  // Check follow status and reconcile exact follow counts (< 50)
   useEffect(() => {
+    let cancelled = false;
     if (isOwner) {
       setIsFollowing(false);
-      return;
+    } else {
+      void checkIsFollowing(viewerProfile.uid, profile.uid).then((res) => {
+        if (!cancelled) setIsFollowing(res);
+      });
     }
-    let cancelled = false;
-    void checkIsFollowing(viewerProfile.uid, profile.uid).then((res) => {
-      if (!cancelled) setIsFollowing(res);
+
+    void fetchExactFollowCounts(profile.uid).then((exact) => {
+      if (cancelled) return;
+      if (exact.followerCount === null && exact.followingCount === null) return;
+      setProfile((prev) => {
+        if (prev.uid !== profile.uid) return prev;
+        const nextFollowers = exact.followerCount ?? prev.followerCount;
+        const nextFollowing = exact.followingCount ?? prev.followingCount;
+        if (
+          nextFollowers === prev.followerCount &&
+          nextFollowing === prev.followingCount
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          followerCount: nextFollowers,
+          followingCount: nextFollowing,
+        };
+      });
     });
+
     return () => {
       cancelled = true;
     };

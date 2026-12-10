@@ -20,6 +20,7 @@ import {
   type RoomMemberProfile,
   type StudyChatMessage,
 } from '../../lib/studyGroupTypes';
+import { renderTextWithMentions, textMentionsUsername } from '../../lib/mentionHighlight';
 import type { MentionCandidate } from '../../lib/mentionSearch';
 import type { AvatarColorId, AvatarPresetId } from '../../lib/validation';
 import { MentionSuggestionsPopover, useMentionAutocomplete } from '../MentionAutocomplete';
@@ -35,6 +36,7 @@ type StudySidePanelProps = {
   pendingKnocks: PendingKnock[];
   typingUsers: string[];
   currentUid: string;
+  currentUsername?: string;
   isHost: boolean;
   isStaff: boolean;
   activeTab?: SidePanelTab;
@@ -57,6 +59,7 @@ export function StudySidePanel({
   pendingKnocks,
   typingUsers,
   currentUid,
+  currentUsername,
   isHost,
   isStaff,
   activeTab,
@@ -123,6 +126,7 @@ export function StudySidePanel({
   });
 
   const me = members.find((m) => m.uid === currentUid);
+  const viewerUsername = currentUsername || me?.username || '';
 
   useEffect(() => {
     setGoalDraft(me?.microGoal ?? '');
@@ -178,6 +182,7 @@ export function StudySidePanel({
     });
 
     const actionsVisible = activeMsgId === m.id;
+    const mentionsViewer = textMentionsUsername(m.text, viewerUsername);
     return (
       <div
         key={m.id}
@@ -185,9 +190,11 @@ export function StudySidePanel({
         className={`group rounded-lg px-2.5 py-2 transition-colors ${
           m.isPinned
             ? 'border border-amber-200/80 bg-amber-50/60 dark:border-amber-900/50 dark:bg-amber-950/20'
-            : actionsVisible
-              ? 'bg-slate-50 dark:bg-slate-900/70'
-              : 'hover:bg-slate-50 dark:hover:bg-slate-900/60'
+            : mentionsViewer
+              ? 'border-l-2 border-l-amber-400 bg-amber-50/55 dark:border-l-amber-400/80 dark:bg-amber-500/[0.08]'
+              : actionsVisible
+                ? 'bg-slate-50 dark:bg-slate-900/70'
+                : 'hover:bg-slate-50 dark:hover:bg-slate-900/60'
         }`}
       >
         {replied && (
@@ -285,7 +292,10 @@ export function StudySidePanel({
             </div>
 
             <p className="mt-0.5 break-words whitespace-pre-wrap text-xs leading-relaxed text-slate-700 dark:text-slate-200">
-              {m.text}
+              {renderTextWithMentions(m.text, viewerUsername, {
+                stopPropagation: true,
+                keyPrefix: `sg-${m.id}`,
+              })}
             </p>
 
             {/* Reactions row */}

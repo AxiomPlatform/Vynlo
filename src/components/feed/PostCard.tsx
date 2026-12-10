@@ -22,6 +22,7 @@ import {
   type FeedComment,
   type FeedPost,
 } from '../../lib/feedService';
+import { renderTextWithMentions, textMentionsUsername } from '../../lib/mentionHighlight';
 import { toAuthorSnapshot, useAuthorProfile } from '../../lib/profileCache';
 import type { StudentProfile } from '../../lib/profileService';
 import { RoleBadge } from '../RoleBadge';
@@ -88,6 +89,11 @@ export function PostCard({
   const isPoll = post.type === 'poll';
   const isResource = post.type === 'resource';
   const isAnswered = isQuestion && post.acceptedCommentId.length > 0;
+  const mentionsViewer =
+    textMentionsUsername(post.title, currentProfile.username) ||
+    textMentionsUsername(post.content, currentProfile.username) ||
+    textMentionsUsername(post.formattedContent, currentProfile.username) ||
+    textMentionsUsername(post.whatITried, currentProfile.username);
 
   // Avoid duplicating poll question / link title as redundant body text when user left context empty
   const showBodyText = (() => {
@@ -158,9 +164,13 @@ export function PostCard({
   return (
     <article
       className={`rounded-2xl border p-5 transition-colors ${
-        isQuestion
-          ? 'border-cobalt-200/80 bg-cobalt-50/20 hover:border-cobalt-300 dark:border-cobalt-500/25 dark:bg-[#0D1426] dark:hover:border-cobalt-500/40'
-          : 'border-slate-200/90 bg-white hover:border-slate-300 dark:border-slate-800 dark:bg-[#0D1321] dark:hover:border-slate-700'
+        mentionsViewer
+          ? isQuestion
+            ? 'border-cobalt-200/80 border-l-[3px] border-l-amber-400 bg-amber-50/35 hover:border-cobalt-300 dark:border-cobalt-500/25 dark:border-l-amber-400/80 dark:bg-amber-500/[0.06] dark:hover:border-cobalt-500/40'
+            : 'border-amber-200/80 border-l-[3px] border-l-amber-400 bg-amber-50/35 hover:border-amber-300/90 dark:border-amber-500/25 dark:border-l-amber-400/80 dark:bg-amber-500/[0.06] dark:hover:border-amber-500/40'
+          : isQuestion
+            ? 'border-cobalt-200/80 bg-cobalt-50/20 hover:border-cobalt-300 dark:border-cobalt-500/25 dark:bg-[#0D1426] dark:hover:border-cobalt-500/40'
+            : 'border-slate-200/90 bg-white hover:border-slate-300 dark:border-slate-800 dark:bg-[#0D1321] dark:hover:border-slate-700'
       }`}
     >
       <div className="flex items-start gap-3">
@@ -360,7 +370,7 @@ export function PostCard({
           {/* Question Title */}
           {isQuestion && post.title.trim() && (
             <h3 className="mt-2 font-display text-[17px] font-bold leading-snug tracking-[-0.015em] text-slate-950 dark:text-slate-50">
-              {post.title}
+              {renderTextWithMentions(post.title, currentProfile.username, { keyPrefix: `pt-${post.id}` })}
             </h3>
           )}
 
@@ -368,6 +378,7 @@ export function PostCard({
           {showBodyText && (
             <RichTextRenderer
               content={post.formattedContent || post.content}
+              highlightUsername={currentProfile.username}
               className={isQuestion && post.title.trim() ? 'mt-1.5' : 'mt-2'}
             />
           )}
@@ -379,7 +390,9 @@ export function PostCard({
                 What I&apos;ve tried
               </p>
               <p className="mt-1 whitespace-pre-wrap break-words text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                {post.whatITried}
+                {renderTextWithMentions(post.whatITried, currentProfile.username, {
+                  keyPrefix: `pw-${post.id}`,
+                })}
               </p>
             </div>
           )}

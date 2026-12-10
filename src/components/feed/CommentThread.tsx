@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertCircle,
@@ -20,40 +20,13 @@ import {
   type FeedComment,
   type FeedPost,
 } from '../../lib/feedService';
+import { renderTextWithMentions, textMentionsUsername } from '../../lib/mentionHighlight';
 import type { MentionCandidate } from '../../lib/mentionSearch';
 import { toAuthorSnapshot, useAuthorProfile } from '../../lib/profileCache';
 import type { StudentProfile } from '../../lib/profileService';
 import { MentionSuggestionsPopover, useMentionAutocomplete } from '../MentionAutocomplete';
 import { RoleBadge } from '../RoleBadge';
 import { StudentAvatar } from '../StudentAvatar';
-
-function renderCommentWithMentions(text: string): ReactNode[] {
-  const parts: ReactNode[] = [];
-  const regex = /(^|[^\w@.])@([a-zA-Z0-9._-]{2,24})/g;
-  let lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = regex.exec(text)) !== null) {
-    const [full, prefix, handle] = match;
-    const mentionStart = match.index + prefix.length;
-    if (mentionStart > lastIndex) {
-      parts.push(text.slice(lastIndex, mentionStart));
-    }
-    parts.push(
-      <Link
-        key={`${mentionStart}-${handle}`}
-        to={`/u/${encodeURIComponent(handle.toLowerCase())}`}
-        className="font-medium text-cobalt-700 hover:underline dark:text-cobalt-400"
-      >
-        @{handle}
-      </Link>,
-    );
-    lastIndex = match.index + full.length;
-  }
-  if (lastIndex < text.length) {
-    parts.push(text.slice(lastIndex));
-  }
-  return parts;
-}
 
 function CommentAuthorAvatar({
   comment,
@@ -365,6 +338,10 @@ export function CommentThread({
             const isOwn = comment.authorId === currentProfile.uid;
             const isAccepted =
               post.type === 'question' && post.acceptedCommentId === comment.id;
+            const mentionsViewer = textMentionsUsername(
+              comment.content,
+              currentProfile.username,
+            );
             const isEditing = editingId === comment.id;
             const isConfirmingDelete = confirmDeleteId === comment.id;
 
@@ -374,7 +351,9 @@ export function CommentThread({
                 className={`py-3 first:pt-1 last:pb-1 transition-colors ${
                   isAccepted
                     ? 'mb-2 rounded-xl border border-emerald-200 bg-emerald-50/60 px-3 py-3 dark:border-emerald-500/30 dark:bg-emerald-950/30'
-                    : ''
+                    : mentionsViewer
+                      ? 'my-1 rounded-xl border border-amber-200/80 border-l-[3px] border-l-amber-400 bg-amber-50/45 px-3 py-2.5 dark:border-amber-500/25 dark:border-l-amber-400/80 dark:bg-amber-500/[0.07]'
+                      : ''
                 }`}
               >
                 <div className="flex items-start gap-2.5">
@@ -443,7 +422,9 @@ export function CommentThread({
                       </div>
                     ) : (
                       <p className="mt-1 whitespace-pre-wrap break-words text-[13px] leading-relaxed text-slate-700 dark:text-slate-300">
-                        {renderCommentWithMentions(comment.content)}
+                        {renderTextWithMentions(comment.content, currentProfile.username, {
+                          keyPrefix: `cmt-${comment.id}`,
+                        })}
                       </p>
                     )}
 

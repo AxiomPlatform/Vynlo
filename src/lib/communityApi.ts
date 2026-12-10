@@ -65,7 +65,7 @@ import {
   stripUndefined,
 } from './firestoreHelpers';
 import type { ImageTransform } from './imageTransform';
-import { emitNotificationEvent } from './notificationApi';
+import { emitNotificationEvent, extractMentionedUsernames } from './notificationApi';
 import type { StudentProfile } from './profileService';
 import type { AvatarColorId, AvatarPresetId } from './validation';
 
@@ -2111,12 +2111,63 @@ export async function createCommunityPostApi(
     });
     await batch.commit();
 
+    void notifyCommunityMentions({
+      text: `${stored.title} ${stored.content} ${stored.whatITried ?? ''}`,
+      actor: profile,
+      community: c,
+      postId: id,
+      sourceId: id,
+      contextLabel: `a post in c/${c.username}`,
+      previewText: (stored.title || stored.content).slice(0, 140),
+    });
+
     return {
       post: hydratePost(id, stored as unknown as Record<string, unknown>, user.uid, c, member),
     };
   } catch (err) {
     wrapError(err, 'Could not publish post.');
   }
+}
+
+async function notifyCommunityMentions(opts: {
+  text: string;
+  actor: StudentProfile;
+  community: { id: string; username: string; name: string };
+  postId: string;
+  sourceId: string;
+  contextLabel: string;
+  previewText: string;
+  skipUid?: string;
+}): Promise<void> {
+  const handles = extractMentionedUsernames(opts.text);
+  if (handles.length === 0) return;
+  const actorLabel = opts.actor.displayName || `@${opts.actor.username}`;
+  await Promise.allSettled(
+    handles.map(async (handle) => {
+      if (handle === opts.actor.username.toLowerCase()) return;
+      const usernameSnap = await getDoc(doc(db, 'usernames', handle));
+      if (!usernameSnap.exists()) return;
+      const targetUid = String(usernameSnap.data()?.uid ?? '').trim();
+      if (!targetUid || targetUid === opts.actor.uid || targetUid === opts.skipUid) return;
+      await emitNotificationEvent({
+        recipientId: targetUid,
+        actorUsername: opts.actor.username,
+        actorDisplayName: opts.actor.displayName,
+        actorAvatarColor: opts.actor.avatarColor,
+        actorAvatarPreset: opts.actor.avatarPreset,
+        actorAvatarUrl: opts.actor.avatarUrl,
+        type: 'mention',
+        title: `You were mentioned in ${opts.community.name}`,
+        message: `${actorLabel} mentioned you in ${opts.contextLabel}`,
+        previewText: opts.previewText,
+        targetType: 'community',
+        targetId: opts.postId,
+        targetUrl: `/c/${encodeURIComponent(opts.community.username)}`,
+        communityId: opts.community.id,
+        idempotencyKey: `mention:comm:${opts.sourceId}:${targetUid}`,
+      });
+    }),
+  );
 }
 
 export async function toggleCommunityPostReactionApi(communityId: string, postId: string) {
@@ -2403,6 +2454,17 @@ export async function createCommunityCommentApi(
         communityId: c.id,
       });
     }
+
+    void notifyCommunityMentions({
+      text: clean,
+      actor: profile,
+      community: c,
+      postId,
+      sourceId: id,
+      contextLabel: `a reply in c/${c.username}`,
+      previewText: clean.slice(0, 140),
+      skipUid: postAuthorId && postAuthorId !== user.uid ? postAuthorId : undefined,
+    });
 
     return { comment };
   } catch (err) {

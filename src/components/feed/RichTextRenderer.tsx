@@ -1,33 +1,43 @@
 import { Fragment } from 'react';
+import { renderTextWithMentions } from '../../lib/mentionHighlight';
 import { parseRichBlocks, type InlineNode } from '../../lib/richText';
 
 type RichTextRendererProps = {
   content: string;
   className?: string;
+  highlightUsername?: string | null;
 };
 
-function renderInline(nodes: InlineNode[], keyPrefix: string) {
+function renderInline(
+  nodes: InlineNode[],
+  keyPrefix: string,
+  highlightUsername?: string | null,
+) {
   return nodes.map((node, idx) => {
     const key = `${keyPrefix}-${idx}`;
     switch (node.type) {
       case 'text':
-        return <Fragment key={key}>{node.text}</Fragment>;
+        return (
+          <Fragment key={key}>
+            {renderTextWithMentions(node.text, highlightUsername, { keyPrefix: key })}
+          </Fragment>
+        );
       case 'bold':
         return (
           <strong key={key} className="font-semibold text-slate-950 dark:text-slate-50">
-            {renderInline(node.children, key)}
+            {renderInline(node.children, key, highlightUsername)}
           </strong>
         );
       case 'italic':
         return (
           <em key={key} className="italic">
-            {renderInline(node.children, key)}
+            {renderInline(node.children, key, highlightUsername)}
           </em>
         );
       case 'underline':
         return (
           <u key={key} className="underline decoration-slate-400 underline-offset-2 dark:decoration-slate-500">
-            {renderInline(node.children, key)}
+            {renderInline(node.children, key, highlightUsername)}
           </u>
         );
       case 'link':
@@ -50,7 +60,11 @@ function renderInline(nodes: InlineNode[], keyPrefix: string) {
  * Renders formatted post text strictly as safe React nodes parsed from our
  * restricted markup AST. Never injects raw HTML.
  */
-export function RichTextRenderer({ content, className = '' }: RichTextRendererProps) {
+export function RichTextRenderer({
+  content,
+  className = '',
+  highlightUsername,
+}: RichTextRendererProps) {
   const blocks = parseRichBlocks(content);
   if (blocks.length === 0) return null;
 
@@ -67,7 +81,7 @@ export function RichTextRenderer({ content, className = '' }: RichTextRendererPr
                 key={key}
                 className="font-display text-base font-bold tracking-[-0.015em] text-slate-950 dark:text-slate-50 pt-0.5"
               >
-                {renderInline(block.children, key)}
+                {renderInline(block.children, key, highlightUsername)}
               </h3>
             );
           }
@@ -76,7 +90,7 @@ export function RichTextRenderer({ content, className = '' }: RichTextRendererPr
               key={key}
               className="font-display text-[15px] font-semibold tracking-[-0.01em] text-slate-900 dark:text-slate-100"
             >
-              {renderInline(block.children, key)}
+              {renderInline(block.children, key, highlightUsername)}
             </h4>
           );
         }
@@ -85,7 +99,9 @@ export function RichTextRenderer({ content, className = '' }: RichTextRendererPr
           return (
             <ul key={key} className="list-disc space-y-1 pl-5 marker:text-slate-400 dark:marker:text-slate-500">
               {block.items.map((item, iIdx) => (
-                <li key={`${key}-li-${iIdx}`}>{renderInline(item, `${key}-li-${iIdx}`)}</li>
+                <li key={`${key}-li-${iIdx}`}>
+                  {renderInline(item, `${key}-li-${iIdx}`, highlightUsername)}
+                </li>
               ))}
             </ul>
           );
@@ -95,7 +111,9 @@ export function RichTextRenderer({ content, className = '' }: RichTextRendererPr
           return (
             <ol key={key} className="list-decimal space-y-1 pl-5 marker:font-mono marker:text-xs marker:text-slate-500 dark:marker:text-slate-400">
               {block.items.map((item, iIdx) => (
-                <li key={`${key}-li-${iIdx}`}>{renderInline(item, `${key}-li-${iIdx}`)}</li>
+                <li key={`${key}-li-${iIdx}`}>
+                  {renderInline(item, `${key}-li-${iIdx}`, highlightUsername)}
+                </li>
               ))}
             </ol>
           );
@@ -106,7 +124,7 @@ export function RichTextRenderer({ content, className = '' }: RichTextRendererPr
             {block.lines.map((lineNodes, lIdx) => (
               <Fragment key={`${key}-l-${lIdx}`}>
                 {lIdx > 0 && <br />}
-                {renderInline(lineNodes, `${key}-l-${lIdx}`)}
+                {renderInline(lineNodes, `${key}-l-${lIdx}`, highlightUsername)}
               </Fragment>
             ))}
           </p>
