@@ -480,7 +480,13 @@ export function StudentProfileView({
       if (isFollowing) {
         const res = await unfollowUser(viewerProfile.uid, profile.uid);
         setIsFollowing(false);
-        setProfile((prev) => ({ ...prev, followerCount: res.followerCount }));
+        setProfile((prev) => ({
+          ...prev,
+          followerCount:
+            typeof res.followerCount === 'number'
+              ? res.followerCount
+              : Math.max(0, prev.followerCount - 1),
+        }));
         void onProfileMutated?.();
       } else {
         const res = await followUser(viewerProfile, profile);

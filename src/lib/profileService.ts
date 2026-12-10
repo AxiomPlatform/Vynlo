@@ -752,6 +752,18 @@ export async function checkIsFollowing(myUid: string, targetUid: string): Promis
   }
 }
 
+function isPermissionDeniedError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const code = 'code' in error ? String((error as { code?: unknown }).code).toLowerCase() : '';
+  const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+  return (
+    code === 'permission-denied' ||
+    code.endsWith('/permission-denied') ||
+    msg.includes('missing or insufficient permissions') ||
+    msg.includes('permission-denied')
+  );
+}
+
 export async function followUser(
   me: StudentProfile,
   target: StudentProfile,
@@ -781,12 +793,14 @@ export async function followUser(
 
       const currentFollowers = Math.max(
         0,
-        typeof targetSnap.data().followerCount === 'number' ? targetSnap.data().followerCount : 0,
+        typeof targetSnap.data().followerCount === 'number'
+          ? Math.floor(targetSnap.data().followerCount)
+          : 0,
       );
       const currentFollowing = Math.max(
         0,
         mySnap.exists() && typeof mySnap.data().followingCount === 'number'
-          ? mySnap.data().followingCount
+          ? Math.floor(mySnap.data().followingCount)
           : 0,
       );
 
@@ -801,20 +815,20 @@ export async function followUser(
       transaction.set(followerEdgeRef, {
         uid: me.uid,
         username: me.username,
-        displayName: me.displayName,
+        displayName: (me.displayName || '').slice(0, DISPLAY_NAME_MAX),
         avatarColor: me.avatarColor,
         avatarPreset: me.avatarPreset,
-        avatarUrl: me.avatarUrl,
+        avatarUrl: me.avatarUrl || '',
         createdAt: now,
       });
 
       transaction.set(followingEdgeRef, {
         uid: target.uid,
         username: target.username,
-        displayName: target.displayName,
+        displayName: (target.displayName || '').slice(0, DISPLAY_NAME_MAX),
         avatarColor: target.avatarColor,
         avatarPreset: target.avatarPreset,
-        avatarUrl: target.avatarUrl,
+        avatarUrl: target.avatarUrl || '',
         createdAt: now,
       });
 
@@ -857,7 +871,7 @@ export async function followUser(
 export async function unfollowUser(
   myUid: string,
   targetUid: string,
-): Promise<{ followerCount: number; followingCount: number }> {
+): Promise<{ followerCount: number | null; followingCount: number }> {
   if (myUid === targetUid) {
     throw new ProfileInteractionError('You cannot unfollow your own account.');
   }
@@ -879,40 +893,106 @@ export async function unfollowUser(
       const currentFollowers = Math.max(
         0,
         targetSnap.exists() && typeof targetSnap.data().followerCount === 'number'
-          ? targetSnap.data().followerCount
+          ? Math.floor(targetSnap.data().followerCount)
           : 0,
       );
       const currentFollowing = Math.max(
         0,
         mySnap.exists() && typeof mySnap.data().followingCount === 'number'
-          ? mySnap.data().followingCount
+          ? Math.floor(mySnap.data().followingCount)
           : 0,
       );
 
       if (!followerSnap.exists() && !followingSnap.exists()) {
-        return { followerCount: currentFollowers, followingCount: currentFollowing };
+        return {
+          followerCount: targetSnap.exists() ? currentFollowers : null,
+          followingCount: currentFollowing,
+        };
       }
 
-      const nextFollowers = Math.max(0, currentFollowers - (followerSnap.exists() ? 1 : 0));
-      const nextFollowing = Math.max(0, currentFollowing - (followingSnap.exists() ? 1 : 0));
+      const nextFollowers =
+        followerSnap.exists() && currentFollowers > 0 ? currentFollowers - 1 : currentFollowers;
+      const nextFollowing =
+        followingSnap.exists() && currentFollowing > 0 ? currentFollowing - 1 : currentFollowing;
 
       if (followerSnap.exists()) {
         transaction.delete(followerEdgeRef);
-        if (targetSnap.exists()) {
+        if (targetSnap.exists() && currentFollowers > 0) {
           transaction.update(targetProfileRef, { followerCount: nextFollowers });
         }
       }
       if (followingSnap.exists()) {
         transaction.delete(followingEdgeRef);
-        if (mySnap.exists()) {
+        if (mySnap.exists() && currentFollowing > 0) {
           transaction.update(myProfileRef, { followingCount: nextFollowing });
         }
       }
 
-      return { followerCount: nextFollowers, followingCount: nextFollowing };
+      return {
+        followerCount: targetSnap.exists() ? nextFollowers : null,
+        followingCount: nextFollowing,
+      };
     });
   } catch (error) {
     if (error instanceof ProfileInteractionError) throw error;
+
+    // Fallback when target profile became private, blocked viewer, has out-of-sync counters,
+    // or fails full-document schema validation on update: delete both follow edges directly
+    // (explicitly permitted by followers/following delete rules) and decrement own followingCount.
+    if (isPermissionDeniedError(error)) {
+      await deleteDoc(followerEdgeRef).catch(() => undefined);
+
+      let followingCount = 0;
+      try {
+        followingCount = await runTransaction(db, async (transaction) => {
+          const [mySnap, followingSnap] = await Promise.all([
+            transaction.get(myProfileRef),
+            transaction.get(followingEdgeRef),
+          ]);
+          const currentFollowing = Math.max(
+            0,
+            mySnap.exists() && typeof mySnap.data().followingCount === 'number'
+              ? Math.floor(mySnap.data().followingCount)
+              : 0,
+          );
+          const nextFollowing =
+            followingSnap.exists() && currentFollowing > 0
+              ? currentFollowing - 1
+              : currentFollowing;
+          if (followingSnap.exists()) {
+            transaction.delete(followingEdgeRef);
+            if (mySnap.exists() && currentFollowing > 0) {
+              transaction.update(myProfileRef, { followingCount: nextFollowing });
+            }
+          }
+          return nextFollowing;
+        });
+      } catch (ownerError) {
+        try {
+          await deleteDoc(followingEdgeRef);
+          const mySnap = await getDoc(myProfileRef).catch(() => null);
+          followingCount =
+            mySnap && mySnap.exists() && typeof mySnap.data().followingCount === 'number'
+              ? Math.max(0, Math.floor(mySnap.data().followingCount) - 1)
+              : 0;
+        } catch {
+          handleFirestoreError(ownerError, OperationType.DELETE, `profiles/${myUid}/following/${targetUid}`);
+        }
+      }
+
+      let followerCount: number | null = null;
+      try {
+        const targetSnap = await getDoc(targetProfileRef);
+        if (targetSnap.exists() && typeof targetSnap.data().followerCount === 'number') {
+          followerCount = Math.max(0, Math.floor(targetSnap.data().followerCount));
+        }
+      } catch {
+        followerCount = null;
+      }
+
+      return { followerCount, followingCount };
+    }
+
     handleFirestoreError(error, OperationType.DELETE, `profiles/${targetUid}/followers/${myUid}`);
   }
 }

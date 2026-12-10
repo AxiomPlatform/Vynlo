@@ -464,7 +464,7 @@ export type ModSignedInAccount = {
   latestSanctionType?: 'warning' | 'suspension' | 'permanent_ban' | null;
   watchlisted: boolean;
   watchlistReason?: string;
-  source: 'firebase_admin' | 'live_session' | 'both' | 'mod_store';
+  source: 'firebase_admin' | 'live_session' | 'both' | 'firestore_profile' | 'mod_store';
 };
 
 export type ModAccountsSummary = {

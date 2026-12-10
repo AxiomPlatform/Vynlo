@@ -46,6 +46,7 @@ import {
   clearCachedModSession,
   createManualModReport,
   deleteMyPasskey,
+  discoverFirestoreAccounts,
   emergencyRevokeAllModSessions,
   escalateModReport,
   fetchAccountSanctions,
@@ -663,19 +664,136 @@ export function ModeratorPage() {
           setIdleTimeoutMs(data.session.idleTimeoutMs);
           sessionExpiresAtRef.current = Date.now() + data.session.sessionRemainingMs;
           syncPolicyFields(data.config);
-        } else if (tab === 'accounts') {
+        } else if (tab === 'accounts' || (tab === 'themes' && signedInAccounts.length === 0)) {
           const canFetchSanctions =
             hasModPermission(role, 'accounts:warn') ||
             hasModPermission(role, 'accounts:suspend') ||
             hasModPermission(role, 'accounts:ban_permanent');
-          const [data, sancRes] = await Promise.all([
+          const [data, sancRes, discovered] = await Promise.all([
             fetchModAccounts(tok),
             canFetchSanctions
               ? fetchAccountSanctions(tok).catch(() => ({ sanctions: [] as AccountSanctionItem[] }))
               : Promise.resolve({ sanctions: [] as AccountSanctionItem[] }),
+            discoverFirestoreAccounts().catch(() => []),
           ]);
-          setSignedInAccounts(data.accounts);
-          setAccountsSummary(data.summary);
+
+          const byUid = new Map<string, ModSignedInAccount>();
+          for (const acc of data.accounts) {
+            byUid.set(acc.uid, { ...acc });
+          }
+
+          const sanctionsList =
+            canFetchSanctions && sancRes.sanctions.length > 0 ? sancRes.sanctions : sanctions;
+
+          for (const disc of discovered) {
+            const existing = byUid.get(disc.uid);
+            if (existing) {
+              const latestSeen =
+                !existing.lastSeenAt || (disc.lastSeenAt && disc.lastSeenAt > existing.lastSeenAt)
+                  ? disc.lastSeenAt
+                  : existing.lastSeenAt;
+              byUid.set(disc.uid, {
+                ...existing,
+                username:
+                  existing.source === 'mod_store' && disc.username
+                    ? disc.username
+                    : existing.username || disc.username,
+                displayName:
+                  existing.source === 'mod_store' && disc.displayName
+                    ? disc.displayName
+                    : existing.displayName || disc.displayName,
+                photoUrl: existing.photoUrl || disc.avatarUrl,
+                avatarColor: existing.avatarColor ?? disc.avatarColor,
+                avatarPreset: existing.avatarPreset ?? disc.avatarPreset,
+                bio: existing.bio ?? disc.bio,
+                gradeLevel: existing.gradeLevel ?? disc.gradeLevel,
+                followerCount: existing.followerCount ?? disc.followerCount,
+                followingCount: existing.followingCount ?? disc.followingCount,
+                onboardingCompleted: existing.onboardingCompleted ?? disc.onboardingCompleted,
+                createdAt: existing.createdAt ?? disc.createdAt,
+                lastSeenAt: latestSeen,
+              });
+              continue;
+            }
+
+            const cleanHandle = disc.username.toLowerCase();
+            const matchingSanctions = sanctionsList.filter(
+              (s) =>
+                s.targetUid === disc.uid ||
+                (cleanHandle && s.targetUsername.toLowerCase() === cleanHandle),
+            );
+            const activeSanctions = matchingSanctions.filter((s) => s.active);
+            const hasActiveBan = activeSanctions.some((s) => s.type === 'permanent_ban');
+
+            byUid.set(disc.uid, {
+              uid: disc.uid,
+              emailMasked: '—',
+              emailVerified: true,
+              displayName: disc.displayName || disc.username,
+              username: disc.username,
+              photoUrl: disc.avatarUrl,
+              avatarColor: disc.avatarColor,
+              avatarPreset: disc.avatarPreset,
+              disabled: hasActiveBan,
+              signInProvider: 'firestore',
+              linkedProviders: ['firestore'],
+              providerDetails: [],
+              createdAt: disc.createdAt,
+              lastSignInAt: disc.lastSeenAt ?? disc.createdAt,
+              lastSeenAt: disc.lastSeenAt ?? disc.createdAt,
+              signInCount: 0,
+              onboardingCompleted: disc.onboardingCompleted,
+              gradeLevel: disc.gradeLevel,
+              bio: disc.bio,
+              followerCount: disc.followerCount,
+              followingCount: disc.followingCount,
+              modRole: null,
+              activeSanctionCount: activeSanctions.length,
+              totalSanctionCount: matchingSanctions.length,
+              latestSanctionType:
+                activeSanctions[0]?.type ?? matchingSanctions[0]?.type ?? null,
+              watchlisted: false,
+              source: 'firestore_profile',
+            });
+          }
+
+          const mergedAccounts = Array.from(byUid.values()).sort((a, b) => {
+            const aTime = a.lastSeenAt || a.lastSignInAt || a.createdAt || '';
+            const bTime = b.lastSeenAt || b.lastSignInAt || b.createdAt || '';
+            return bTime.localeCompare(aTime);
+          });
+
+          const dayAgoMs = Date.now() - 24 * 60 * 60 * 1000;
+          const byProvider: Record<string, number> = {};
+          let verified = 0;
+          let activeLast24h = 0;
+          let disabled = 0;
+          let sanctioned = 0;
+          let staff = 0;
+          for (const a of mergedAccounts) {
+            if (a.emailVerified) verified++;
+            if (a.disabled) disabled++;
+            if (a.activeSanctionCount > 0) sanctioned++;
+            if (a.modRole) staff++;
+            const p = a.signInProvider || 'password';
+            byProvider[p] = (byProvider[p] ?? 0) + 1;
+            const lastMs = Date.parse(a.lastSeenAt || a.lastSignInAt || '');
+            if (Number.isFinite(lastMs) && lastMs >= dayAgoMs) activeLast24h++;
+          }
+
+          const mergedSummary: ModAccountsSummary = {
+            total: mergedAccounts.length,
+            verified,
+            unverified: mergedAccounts.length - verified,
+            activeLast24h,
+            disabled,
+            sanctioned,
+            staff,
+            byProvider,
+          };
+
+          setSignedInAccounts(mergedAccounts);
+          setAccountsSummary(mergedSummary);
           setAccountsAdminConfigured(data.firebaseAdminConfigured);
           setCanSeeEmails(data.canSeeEmails);
           if (canFetchSanctions) {
@@ -683,7 +801,7 @@ export function ModeratorPage() {
           }
           setDirectoryUsers((prev) => {
             const notesByUid = new Map(prev.map((u) => [u.uid, u.notes]));
-            return data.accounts.map((acc) => ({
+            return mergedAccounts.map((acc) => ({
               uid: acc.uid,
               username: acc.username,
               displayName: acc.displayName,
@@ -710,7 +828,9 @@ export function ModeratorPage() {
               source:
                 acc.source === 'firebase_admin' || acc.source === 'both'
                   ? 'admin_sdk'
-                  : 'mod_store',
+                  : acc.source === 'firestore_profile'
+                    ? 'firestore_profile'
+                    : 'mod_store',
             }));
           });
         } else if (tab === 'reports') {
@@ -757,7 +877,7 @@ export function ModeratorPage() {
         setLoadingTab(false);
       }
     },
-    [auditQuery, auditResultFilter, handleApiError, role, syncPolicyFields],
+    [auditQuery, auditResultFilter, handleApiError, role, sanctions, signedInAccounts.length, syncPolicyFields],
   );
 
   useEffect(() => {
@@ -2208,7 +2328,12 @@ export function ModeratorPage() {
                     watchlisted: acc.watchlisted,
                     watchlistReason: acc.watchlistReason,
                     notes: [],
-                    source: acc.source === 'firebase_admin' || acc.source === 'both' ? 'admin_sdk' : 'mod_store',
+                    source:
+                      acc.source === 'firebase_admin' || acc.source === 'both'
+                        ? 'admin_sdk'
+                        : acc.source === 'firestore_profile'
+                          ? 'firestore_profile'
+                          : 'mod_store',
                   };
                   return [injected, ...prev];
                 });

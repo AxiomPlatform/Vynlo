@@ -1,4 +1,4 @@
-import { collection, doc, getDocs, limit, query, setDoc } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, limit, query, setDoc } from 'firebase/firestore';
 import { auth, db } from './firebase';
 import { formatFirestoreError, stripUndefined } from './firestoreHelpers';
 import type { AppThemeId, ProfileAnimationId, ThemeVisibility } from './appThemes';
@@ -159,6 +159,39 @@ export async function saveMyCosmetics(payload: {
   }
 
   return { cosmetics, publicCosmetics };
+}
+
+export async function ensureUserCosmeticsRegistered(profile: {
+  uid: string;
+  username: string;
+  usernameLower?: string;
+  avatarFrame?: ProfileFrameId;
+  bioStyle?: BioStyleId;
+}): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified || user.uid !== profile.uid) return;
+  try {
+    const ref = doc(db, 'userCosmetics', profile.uid);
+    const snap = await getDoc(ref);
+    if (snap.exists()) return;
+    const usernameLower = (profile.usernameLower || profile.username || '')
+      .trim()
+      .replace(/^@+/, '')
+      .toLowerCase();
+    await setDoc(
+      ref,
+      stripUndefined({
+        uid: profile.uid,
+        usernameLower: usernameLower || undefined,
+        avatarFrame: profile.avatarFrame || 'none',
+        bioStyle: profile.bioStyle || 'clean',
+        profileAnimation: 'none' as ProfileAnimationId,
+        updatedAt: new Date().toISOString(),
+      }),
+    );
+  } catch {
+    // Best-effort index seeding; never disrupts auth flow
+  }
 }
 
 export async function fetchModThemeAdminState(

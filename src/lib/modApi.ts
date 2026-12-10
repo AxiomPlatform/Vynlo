@@ -5,7 +5,19 @@ import {
   type PublicKeyCredentialCreationOptionsJSON,
   type PublicKeyCredentialRequestOptionsJSON,
 } from '@simplewebauthn/browser';
-import { doc, getDoc, setDoc } from 'firebase/firestore';
+import {
+  collection,
+  collectionGroup,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  orderBy,
+  query,
+  setDoc,
+  startAfter,
+  Timestamp,
+} from 'firebase/firestore';
 import { auth, db } from './firebase';
 import type {
   AccountSanctionItem,
@@ -791,6 +803,401 @@ export async function fetchModAccounts(sessionToken: string): Promise<{
   accounts: ModSignedInAccount[];
 }> {
   return modFetch('/accounts', { sessionToken });
+}
+
+export type DiscoveredFirestoreAccount = {
+  uid: string;
+  username: string;
+  displayName: string;
+  avatarUrl?: string;
+  avatarColor?: string;
+  avatarPreset?: string;
+  bio?: string;
+  gradeLevel?: string;
+  followerCount?: number;
+  followingCount?: number;
+  onboardingCompleted?: boolean;
+  createdAt?: string;
+  lastSeenAt?: string;
+};
+
+function toIsoString(raw: unknown): string | undefined {
+  if (raw instanceof Timestamp) {
+    return raw.toDate().toISOString();
+  }
+  if (raw && typeof raw === 'object' && 'toDate' in raw && typeof (raw as { toDate: unknown }).toDate === 'function') {
+    try {
+      const d = (raw as { toDate: () => Date }).toDate();
+      return Number.isNaN(d.getTime()) ? undefined : d.toISOString();
+    } catch {
+      return undefined;
+    }
+  }
+  if (typeof raw === 'string' && raw.trim()) {
+    const ms = Date.parse(raw);
+    return Number.isFinite(ms) ? new Date(ms).toISOString() : undefined;
+  }
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    return new Date(raw).toISOString();
+  }
+  return undefined;
+}
+
+function pickEarlierIso(a?: string, b?: string): string | undefined {
+  if (!a) return b;
+  if (!b) return a;
+  return a <= b ? a : b;
+}
+
+function pickLaterIso(a?: string, b?: string): string | undefined {
+  if (!a) return b;
+  if (!b) return a;
+  return a >= b ? a : b;
+}
+
+function isDiscoverableUid(raw: unknown): raw is string {
+  return (
+    typeof raw === 'string' &&
+    raw.length >= 4 &&
+    raw.length <= 128 &&
+    !raw.includes('/') &&
+    raw !== 'system' &&
+    !raw.startsWith('user_') &&
+    !raw.startsWith('pending_')
+  );
+}
+
+/**
+ * Discovers verified student accounts across Firestore collections using only
+ * bounded queries permitted by firestore.rules when Firebase Admin SDK is not configured.
+ */
+export async function discoverFirestoreAccounts(
+  seedUids: string[] = [],
+): Promise<DiscoveredFirestoreAccount[]> {
+  const currentUser = auth.currentUser;
+  if (!currentUser || !currentUser.emailVerified) return [];
+
+  type AccountSeed = Partial<DiscoveredFirestoreAccount> & { uid: string };
+  const seeds = new Map<string, AccountSeed>();
+  const fetchedProfileUids = new Set<string>();
+  const publicSocialCandidates: Array<{ uid: string; score: number }> = [];
+
+  const upsertSeed = (uid: unknown, patch: Partial<DiscoveredFirestoreAccount>) => {
+    if (!isDiscoverableUid(uid)) return;
+    const prev = seeds.get(uid) ?? { uid };
+    const nextCreatedAt = pickEarlierIso(prev.createdAt, patch.createdAt);
+    const nextLastSeenAt = pickLaterIso(prev.lastSeenAt, patch.lastSeenAt);
+    seeds.set(uid, {
+      ...prev,
+      uid,
+      username: patch.username?.trim() || prev.username,
+      displayName: patch.displayName?.trim() || prev.displayName,
+      avatarUrl: patch.avatarUrl?.trim() || prev.avatarUrl,
+      avatarColor: patch.avatarColor?.trim() || prev.avatarColor,
+      avatarPreset: patch.avatarPreset?.trim() || prev.avatarPreset,
+      bio: patch.bio !== undefined ? patch.bio : prev.bio,
+      gradeLevel: patch.gradeLevel !== undefined ? patch.gradeLevel : prev.gradeLevel,
+      followerCount:
+        typeof patch.followerCount === 'number' ? patch.followerCount : prev.followerCount,
+      followingCount:
+        typeof patch.followingCount === 'number' ? patch.followingCount : prev.followingCount,
+      onboardingCompleted:
+        patch.onboardingCompleted !== undefined
+          ? patch.onboardingCompleted
+          : prev.onboardingCompleted,
+      createdAt: nextCreatedAt,
+      lastSeenAt: nextLastSeenAt,
+    });
+  };
+
+  upsertSeed(currentUser.uid, {
+    displayName: currentUser.displayName ?? undefined,
+    avatarUrl: currentUser.photoURL ?? undefined,
+  });
+  for (const uid of seedUids) {
+    upsertSeed(uid, {});
+  }
+
+  // 1. Bounded parallel queries across listable collections in firestore.rules
+  const [
+    cosmeticsSnap,
+    postsSnap1,
+    commentsSnap,
+    communitiesSnap,
+    studyGroupsSnap,
+    myFollowersSnap,
+    myFollowingSnap,
+  ] = await Promise.all([
+    getDocs(query(collection(db, 'userCosmetics'), limit(200))).catch(() => null),
+    getDocs(query(collection(db, 'posts'), orderBy('createdAt', 'desc'), limit(35))).catch(() => null),
+    getDocs(query(collectionGroup(db, 'comments'), limit(30))).catch(() => null),
+    getDocs(query(collection(db, 'communities'), limit(100))).catch(() => null),
+    getDocs(query(collection(db, 'studyGroups'), limit(100))).catch(() => null),
+    getDocs(query(collection(db, 'profiles', currentUser.uid, 'followers'), limit(50))).catch(
+      () => null,
+    ),
+    getDocs(query(collection(db, 'profiles', currentUser.uid, 'following'), limit(50))).catch(
+      () => null,
+    ),
+  ]);
+
+  if (cosmeticsSnap) {
+    for (const d of cosmeticsSnap.docs) {
+      const data = d.data();
+      const uid = typeof data.uid === 'string' && data.uid ? data.uid : d.id;
+      const username =
+        typeof data.usernameLower === 'string' && data.usernameLower
+          ? data.usernameLower
+          : undefined;
+      const updatedAt = toIsoString(data.updatedAt);
+      upsertSeed(uid, { username, lastSeenAt: updatedAt });
+    }
+  }
+
+  const processPostSnap = (snap: typeof postsSnap1) => {
+    if (!snap) return;
+    for (const d of snap.docs) {
+      const data = d.data();
+      const ts = toIsoString(data.createdAt);
+      upsertSeed(data.authorId, {
+        username: typeof data.authorUsername === 'string' ? data.authorUsername : undefined,
+        displayName:
+          typeof data.authorDisplayName === 'string' ? data.authorDisplayName : undefined,
+        avatarUrl: typeof data.authorAvatarUrl === 'string' ? data.authorAvatarUrl : undefined,
+        avatarColor:
+          typeof data.authorAvatarColor === 'string' ? data.authorAvatarColor : undefined,
+        avatarPreset:
+          typeof data.authorAvatarPreset === 'string' ? data.authorAvatarPreset : undefined,
+        lastSeenAt: ts,
+      });
+    }
+  };
+  processPostSnap(postsSnap1);
+
+  if (postsSnap1 && postsSnap1.size === 35) {
+    const lastPostDoc = postsSnap1.docs[postsSnap1.docs.length - 1];
+    if (lastPostDoc) {
+      const postsSnap2 = await getDocs(
+        query(collection(db, 'posts'), orderBy('createdAt', 'desc'), startAfter(lastPostDoc), limit(35)),
+      ).catch(() => null);
+      processPostSnap(postsSnap2);
+    }
+  }
+
+  if (commentsSnap) {
+    for (const d of commentsSnap.docs) {
+      const data = d.data();
+      const ts = toIsoString(data.createdAt);
+      upsertSeed(data.authorId, {
+        username: typeof data.authorUsername === 'string' ? data.authorUsername : undefined,
+        displayName:
+          typeof data.authorDisplayName === 'string' ? data.authorDisplayName : undefined,
+        avatarUrl: typeof data.authorAvatarUrl === 'string' ? data.authorAvatarUrl : undefined,
+        avatarColor:
+          typeof data.authorAvatarColor === 'string' ? data.authorAvatarColor : undefined,
+        avatarPreset:
+          typeof data.authorAvatarPreset === 'string' ? data.authorAvatarPreset : undefined,
+        lastSeenAt: ts,
+      });
+    }
+  }
+
+  const communityIds: string[] = [];
+  if (communitiesSnap) {
+    for (const d of communitiesSnap.docs) {
+      communityIds.push(d.id);
+      const data = d.data();
+      upsertSeed(data.ownerId, {
+        createdAt: toIsoString(data.createdAt),
+        lastSeenAt: toIsoString(data.updatedAt) ?? toIsoString(data.createdAt),
+      });
+    }
+  }
+
+  if (studyGroupsSnap) {
+    for (const d of studyGroupsSnap.docs) {
+      const data = d.data();
+      const ts = toIsoString(data.createdAt);
+      upsertSeed(data.hostUid, {
+        username: typeof data.hostUsername === 'string' ? data.hostUsername : undefined,
+        displayName: typeof data.hostDisplayName === 'string' ? data.hostDisplayName : undefined,
+        lastSeenAt: ts,
+      });
+      if (Array.isArray(data.cohostUids)) {
+        for (const coUid of data.cohostUids) {
+          upsertSeed(coUid, { lastSeenAt: ts });
+        }
+      }
+      if (data.members && typeof data.members === 'object') {
+        for (const [mKey, mVal] of Object.entries(data.members as Record<string, unknown>)) {
+          if (!mVal || typeof mVal !== 'object') continue;
+          const m = mVal as Record<string, unknown>;
+          upsertSeed(typeof m.uid === 'string' ? m.uid : mKey, {
+            username: typeof m.username === 'string' ? m.username : undefined,
+            displayName: typeof m.displayName === 'string' ? m.displayName : undefined,
+            avatarUrl: typeof m.avatarUrl === 'string' ? m.avatarUrl : undefined,
+            avatarColor: typeof m.avatarColor === 'string' ? m.avatarColor : undefined,
+            avatarPreset: typeof m.avatarPreset === 'string' ? m.avatarPreset : undefined,
+            lastSeenAt: toIsoString(m.joinedAt) ?? ts,
+          });
+        }
+      }
+      if (data.pendingKnocks && typeof data.pendingKnocks === 'object') {
+        for (const [kKey, kVal] of Object.entries(data.pendingKnocks as Record<string, unknown>)) {
+          if (!kVal || typeof kVal !== 'object') continue;
+          const k = kVal as Record<string, unknown>;
+          upsertSeed(typeof k.uid === 'string' ? k.uid : kKey, {
+            username: typeof k.username === 'string' ? k.username : undefined,
+            displayName: typeof k.displayName === 'string' ? k.displayName : undefined,
+            avatarUrl: typeof k.avatarUrl === 'string' ? k.avatarUrl : undefined,
+            avatarColor: typeof k.avatarColor === 'string' ? k.avatarColor : undefined,
+            avatarPreset: typeof k.avatarPreset === 'string' ? k.avatarPreset : undefined,
+            lastSeenAt: toIsoString(k.requestedAt) ?? ts,
+          });
+        }
+      }
+    }
+  }
+
+  const processFollowSnap = (snap: typeof myFollowersSnap) => {
+    if (!snap) return;
+    for (const d of snap.docs) {
+      const data = d.data();
+      upsertSeed(typeof data.uid === 'string' ? data.uid : d.id, {
+        username: typeof data.username === 'string' ? data.username : undefined,
+        displayName: typeof data.displayName === 'string' ? data.displayName : undefined,
+        avatarUrl: typeof data.avatarUrl === 'string' ? data.avatarUrl : undefined,
+        avatarColor: typeof data.avatarColor === 'string' ? data.avatarColor : undefined,
+        avatarPreset: typeof data.avatarPreset === 'string' ? data.avatarPreset : undefined,
+        lastSeenAt: toIsoString(data.createdAt),
+      });
+    }
+  };
+  processFollowSnap(myFollowersSnap);
+  processFollowSnap(myFollowingSnap);
+
+  // Also scan members of top 15 communities in parallel
+  if (communityIds.length > 0) {
+    const memberSnaps = await Promise.all(
+      communityIds
+        .slice(0, 15)
+        .map((cid) =>
+          getDocs(query(collection(db, 'communities', cid, 'members'), limit(200))).catch(() => null),
+        ),
+    );
+    for (const snap of memberSnaps) {
+      if (!snap) continue;
+      for (const d of snap.docs) {
+        const data = d.data();
+        upsertSeed(typeof data.uid === 'string' ? data.uid : d.id, {
+          username: typeof data.username === 'string' ? data.username : undefined,
+          displayName: typeof data.displayName === 'string' ? data.displayName : undefined,
+          avatarUrl: typeof data.avatarUrl === 'string' ? data.avatarUrl : undefined,
+          avatarColor: typeof data.avatarColor === 'string' ? data.avatarColor : undefined,
+          avatarPreset: typeof data.avatarPreset === 'string' ? data.avatarPreset : undefined,
+          lastSeenAt: toIsoString(data.joinedAt),
+        });
+      }
+    }
+  }
+
+  // Helper to hydrate /profiles/{uid} in bounded chunks of 20
+  const hydrateProfiles = async (uids: string[], collectSocialCandidates: boolean) => {
+    const pending = uids.filter((uid) => !fetchedProfileUids.has(uid));
+    for (let i = 0; i < pending.length; i += 20) {
+      const chunk = pending.slice(i, i + 20);
+      for (const uid of chunk) fetchedProfileUids.add(uid);
+      const snaps = await Promise.all(
+        chunk.map((uid) => getDoc(doc(db, 'profiles', uid)).catch(() => null)),
+      );
+      for (const snap of snaps) {
+        if (!snap || !snap.exists()) continue;
+        const d = snap.data();
+        const createdAt = toIsoString(d.createdAt);
+        const updatedAt = toIsoString(d.updatedAt);
+        const followerCount =
+          typeof d.followerCount === 'number' ? Math.max(0, Math.floor(d.followerCount)) : undefined;
+        const followingCount =
+          typeof d.followingCount === 'number'
+            ? Math.max(0, Math.floor(d.followingCount))
+            : undefined;
+        upsertSeed(snap.id, {
+          username: typeof d.username === 'string' ? d.username : undefined,
+          displayName: typeof d.displayName === 'string' ? d.displayName : undefined,
+          avatarUrl: typeof d.avatarUrl === 'string' && d.avatarUrl ? d.avatarUrl : undefined,
+          avatarColor: typeof d.avatarColor === 'string' ? d.avatarColor : undefined,
+          avatarPreset: typeof d.avatarPreset === 'string' ? d.avatarPreset : undefined,
+          bio: typeof d.bio === 'string' ? d.bio : undefined,
+          gradeLevel: typeof d.publicGradeLevel === 'string' ? d.publicGradeLevel : undefined,
+          followerCount,
+          followingCount,
+          onboardingCompleted: true,
+          createdAt,
+          lastSeenAt: updatedAt ?? createdAt,
+        });
+
+        if (
+          collectSocialCandidates &&
+          snap.id !== currentUser.uid &&
+          d.profileVisibility !== 'private' &&
+          ((followerCount ?? 0) > 0 || (followingCount ?? 0) > 0)
+        ) {
+          publicSocialCandidates.push({
+            uid: snap.id,
+            score: (followerCount ?? 0) + (followingCount ?? 0),
+          });
+        }
+      }
+    }
+  };
+
+  await hydrateProfiles(Array.from(seeds.keys()), true);
+
+  // 2. One-hop social graph expansion for public profiles with followers/following
+  if (publicSocialCandidates.length > 0) {
+    publicSocialCandidates.sort((a, b) => b.score - a.score);
+    const expandTargets = publicSocialCandidates.slice(0, 15);
+    const socialSnaps = await Promise.all(
+      expandTargets.flatMap(({ uid }) => [
+        getDocs(query(collection(db, 'profiles', uid, 'followers'), limit(50))).catch(() => null),
+        getDocs(query(collection(db, 'profiles', uid, 'following'), limit(50))).catch(() => null),
+      ]),
+    );
+    for (const snap of socialSnaps) {
+      processFollowSnap(snap);
+    }
+    await hydrateProfiles(Array.from(seeds.keys()), false);
+  }
+
+  const results: DiscoveredFirestoreAccount[] = [];
+  for (const seed of seeds.values()) {
+    const username = (seed.username || seed.uid.slice(0, 8)).trim();
+    const displayName = (seed.displayName || username).trim();
+    if (!seed.username && !seed.displayName) continue;
+    results.push({
+      uid: seed.uid,
+      username,
+      displayName,
+      avatarUrl: seed.avatarUrl,
+      avatarColor: seed.avatarColor,
+      avatarPreset: seed.avatarPreset,
+      bio: seed.bio,
+      gradeLevel: seed.gradeLevel,
+      followerCount: seed.followerCount,
+      followingCount: seed.followingCount,
+      onboardingCompleted: seed.onboardingCompleted,
+      createdAt: seed.createdAt,
+      lastSeenAt: seed.lastSeenAt ?? seed.createdAt,
+    });
+  }
+
+  results.sort((a, b) => {
+    const aTime = a.lastSeenAt || a.createdAt || '';
+    const bTime = b.lastSeenAt || b.createdAt || '';
+    return bTime.localeCompare(aTime);
+  });
+
+  return results;
 }
 
 export async function addModUserNote(

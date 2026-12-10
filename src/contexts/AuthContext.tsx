@@ -27,6 +27,7 @@ import {
   type PrivateAccountSettings,
   type StudentProfile,
 } from '../lib/profileService';
+import { ensureUserCosmeticsRegistered } from '../lib/themeCosmeticsApi';
 
 type AuthContextValue = {
   user: User | null;
@@ -164,6 +165,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
     };
     void syncAccountCheckin();
+    if (emailVerified && profile?.uid) {
+      void ensureUserCosmeticsRegistered(profile);
+    }
     return () => {
       cancelled = true;
     };

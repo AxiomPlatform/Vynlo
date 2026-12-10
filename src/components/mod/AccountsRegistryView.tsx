@@ -55,6 +55,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   phone: 'Phone SMS',
   anonymous: 'Anonymous',
   custom: 'Custom Token',
+  firestore: 'Verified Account',
 };
 
 export function formatProviderLabel(providerId: string): string {
@@ -107,6 +108,8 @@ function formatSourceLabel(source: ModSignedInAccount['source']): string {
       return 'Firebase Auth';
     case 'live_session':
       return 'Live Check-In';
+    case 'firestore_profile':
+      return 'Firestore Profile';
     default:
       return 'Staff Registry';
   }
@@ -497,10 +500,12 @@ export function AccountsRegistryView({
 
                           <div className="px-4 py-3 tabular-nums">
                             <p className="font-medium text-slate-800 dark:text-slate-200">
-                              {formatShortRelative(acc.lastSeenAt || acc.lastSignInAt)}
+                              {formatShortRelative(acc.lastSeenAt || acc.lastSignInAt || acc.createdAt)}
                             </p>
                             <p className="mt-0.5 text-[10px] text-slate-400">
-                              {acc.signInCount} sign-in{acc.signInCount === 1 ? '' : 's'}
+                              {acc.source === 'firestore_profile' && acc.signInCount === 0
+                                ? 'Profile synced'
+                                : `${acc.signInCount} sign-in${acc.signInCount === 1 ? '' : 's'}`}
                             </p>
                           </div>
 
@@ -689,7 +694,9 @@ export function AccountsRegistryView({
                                   <div className="flex justify-between gap-2">
                                     <dt className="text-slate-400">Recorded sign-ins</dt>
                                     <dd className="font-mono font-semibold text-slate-900 dark:text-white">
-                                      {acc.signInCount}
+                                      {acc.source === 'firestore_profile' && acc.signInCount === 0
+                                        ? 'Profile synced'
+                                        : acc.signInCount}
                                     </dd>
                                   </div>
                                 </dl>
