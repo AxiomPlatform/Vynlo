@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { BetaFeedbackModal } from '../components/BetaFeedbackModal';
 import { CommunitiesSection } from '../components/CommunitiesSection';
 import { EventsSection } from '../components/EventsSection';
 import { FeaturesSection } from '../components/FeaturesSection';
@@ -12,6 +13,7 @@ import type { ModalContext } from '../data/mockData';
 
 export function HomePage() {
   const [modalContext, setModalContext] = useState<ModalContext | null>(null);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
   useEffect(() => {
@@ -34,9 +36,17 @@ export function HomePage() {
         <EventsSection onOpenModal={setModalContext} />
       </main>
 
-      <FinalCtaAndFooter onOpenModal={setModalContext} />
+      <FinalCtaAndFooter
+        onOpenModal={setModalContext}
+        onOpenFeedback={() => setFeedbackOpen(true)}
+      />
 
       <PreviewModal context={modalContext} onClose={() => setModalContext(null)} />
+      <BetaFeedbackModal
+        open={feedbackOpen}
+        onClose={() => setFeedbackOpen(false)}
+        pagePath="/"
+      />
     </div>
   );
 }

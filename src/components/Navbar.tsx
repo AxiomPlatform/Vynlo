@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Menu, X } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { BetaTag } from './BetaTag';
 import { ThemeToggle } from './ThemeToggle';
 
 const NAV_LINKS = [
@@ -64,9 +65,12 @@ export function Navbar() {
         {/* Brand wordmark */}
         <a
           href="#home"
-          className="font-display text-[1.25rem] font-extrabold tracking-[-0.03em] text-slate-900 dark:text-slate-50 whitespace-nowrap shrink-0"
+          className="inline-flex items-center gap-2 font-display text-[1.25rem] font-extrabold tracking-[-0.03em] text-slate-900 dark:text-slate-50 whitespace-nowrap shrink-0"
         >
-          vynlo<span className="text-cobalt-600 dark:text-cobalt-400">.</span>
+          <span>
+            vynlo<span className="text-cobalt-600 dark:text-cobalt-400">.</span>
+          </span>
+          <BetaTag />
         </a>
 
         {/* Primary navigation */}

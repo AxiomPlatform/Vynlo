@@ -1,5 +1,6 @@
 import express, { type Express } from 'express';
 import { createCommunitiesRouter } from './communityRoutes.ts';
+import { createFeedbackRouter } from './feedbackRoutes.ts';
 import { createLegalRouter } from './legalRoutes.ts';
 import { createModRouter } from './modRoutes.ts';
 import { createNotificationsRouter } from './notificationRoutes.ts';
@@ -41,6 +42,7 @@ export function createApiApp(): Express {
   app.use('/api/study-groups', createStudyGroupsRouter());
   app.use('/api/themes', createThemesRouter());
   app.use('/api/legal', createLegalRouter());
+  app.use('/api/feedback', createFeedbackRouter());
 
   // Return JSON 404 for unknown API routes
   app.use('/api', (_req, res) => {

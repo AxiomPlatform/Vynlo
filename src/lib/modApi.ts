@@ -19,10 +19,13 @@ import {
   Timestamp,
 } from 'firebase/firestore';
 import { auth, db } from './firebase';
+import { fetchFirestoreBetaFeedbackForMod } from './feedbackService';
 import type {
   AccountSanctionItem,
   AuditActionResult,
   AuditEntry,
+  BetaFeedbackItem,
+  BetaFeedbackStatus,
   ModAccountsSummary,
   ModActiveSessionView,
   ModeratorPermission,
@@ -1315,4 +1318,84 @@ export function getCachedPlatformRole(uid?: string | null): ModeratorRole | null
   if (!uid || !cachedPlatformRoles) return null;
   return cachedPlatformRoles[uid] ?? null;
 }
+
+export async function fetchModBetaFeedback(sessionToken: string): Promise<{
+  firebaseAdminConfigured: boolean;
+  feedback: BetaFeedbackItem[];
+}> {
+  const res = await modFetch<{
+    firebaseAdminConfigured: boolean;
+    feedback: BetaFeedbackItem[];
+  }>('/feedback', { sessionToken });
+
+  const merged = new Map<string, BetaFeedbackItem>();
+  for (const item of res.feedback) {
+    merged.set(item.id, item);
+  }
+
+  if (!res.firebaseAdminConfigured) {
+    try {
+      const firestoreItems = await fetchFirestoreBetaFeedbackForMod();
+      for (const item of firestoreItems) {
+        const existing = merged.get(item.id);
+        if (!existing || item.updatedAt > existing.updatedAt) {
+          merged.set(item.id, item);
+        }
+      }
+    } catch {
+      // Non-fatal: continue with backend modStore items
+    }
+  }
+
+  const feedback = Array.from(merged.values()).sort((a, b) =>
+    b.createdAt.localeCompare(a.createdAt),
+  );
+  return {
+    firebaseAdminConfigured: res.firebaseAdminConfigured,
+    feedback,
+  };
+}
+
+export async function updateModBetaFeedback(
+  sessionToken: string,
+  feedbackId: string,
+  payload: {
+    status: BetaFeedbackStatus;
+    modNote?: string;
+    seedItem?: BetaFeedbackItem;
+  },
+): Promise<{ feedback: BetaFeedbackItem }> {
+  const res = await modFetch<{ feedback: BetaFeedbackItem }>(
+    `/feedback/${encodeURIComponent(feedbackId)}`,
+    {
+      method: 'PATCH',
+      sessionToken,
+      body: {
+        status: payload.status,
+        modNote: payload.modNote,
+        seedItem: payload.seedItem,
+      },
+    },
+  );
+
+  try {
+    await setDoc(
+      doc(db, 'betaFeedback', feedbackId),
+      {
+        status: payload.status,
+        ...(payload.modNote !== undefined ? { modNote: payload.modNote || null } : {}),
+        reviewedByUid: res.feedback.reviewedByUid ?? auth.currentUser?.uid ?? '',
+        reviewedByLabel: res.feedback.reviewedByLabel ?? 'Moderator',
+        reviewedAt: res.feedback.reviewedAt ?? new Date().toISOString(),
+        updatedAt: res.feedback.updatedAt ?? new Date().toISOString(),
+      },
+      { merge: true },
+    );
+  } catch {
+    // Non-fatal if client Firestore update isn't applicable (e.g., server-only item)
+  }
+
+  return res;
+}
+
 

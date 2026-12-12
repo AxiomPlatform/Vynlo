@@ -21,6 +21,7 @@ import {
   HERO_FEED_POSTS,
   type ModalContext,
 } from '../data/mockData';
+import { BetaTag } from './BetaTag';
 
 type HeroSectionProps = {
   elapsedSeconds: number;
@@ -115,8 +116,11 @@ export function HeroSection({ elapsedSeconds, onOpenModal }: HeroSectionProps) {
                   <span className="h-2.5 w-2.5 rounded-full bg-slate-300 dark:bg-slate-700" />
                   <span className="h-2.5 w-2.5 rounded-full bg-slate-300 dark:bg-slate-700" />
                 </div>
-                <span className="font-display text-sm font-bold tracking-[-0.02em] text-slate-900 whitespace-nowrap shrink-0 dark:text-slate-100">
-                  vynlo<span className="text-cobalt-600 dark:text-cobalt-400">.</span>
+                <span className="inline-flex items-center gap-1.5 font-display text-sm font-bold tracking-[-0.02em] text-slate-900 whitespace-nowrap shrink-0 dark:text-slate-100">
+                  <span>
+                    vynlo<span className="text-cobalt-600 dark:text-cobalt-400">.</span>
+                  </span>
+                  <BetaTag size="xs" />
                 </span>
                 <span className="hidden md:inline text-xs text-slate-400 dark:text-slate-600" aria-hidden="true">
                   /

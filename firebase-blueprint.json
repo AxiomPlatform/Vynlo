@@ -383,6 +383,32 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "enabled", "updatedAt"]
+    },
+    "BetaFeedback": {
+      "title": "BetaFeedback",
+      "description": "Student beta tester bug reports, feature suggestions, and UX feedback.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorUsername": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "authorDisplayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "isGuest": { "type": "boolean" },
+        "category": { "type": "string", "enum": ["bug", "feature", "ux", "other"] },
+        "rating": { "type": "integer", "minimum": 1, "maximum": 5 },
+        "summary": { "type": "string", "minLength": 3, "maxLength": 140 },
+        "details": { "type": "string", "minLength": 10, "maxLength": 1500 },
+        "pagePath": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "appRelease": { "type": "string", "enum": ["beta"] },
+        "status": { "type": "string", "enum": ["new", "reviewed", "planned", "resolved", "dismissed"] },
+        "modNote": { "type": "string", "maxLength": 500 },
+        "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "reviewedByLabel": { "type": "string", "maxLength": 80 },
+        "reviewedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "authorId", "isGuest", "category", "summary", "details", "pagePath", "appRelease", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -465,6 +491,10 @@
     "/userShowcases/{userId}": {
       "schema": { "$ref": "#/entities/UserShowcase" },
       "description": "Student profile showcases."
+    },
+    "/betaFeedback/{feedbackId}": {
+      "schema": { "$ref": "#/entities/BetaFeedback" },
+      "description": "Beta tester feedback submissions (authors can create and read their own; platform moderators can read and triage)."
     }
   }
 }

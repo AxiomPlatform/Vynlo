@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { AlertCircle, ArrowLeft, Lock, UserX } from 'lucide-react';
 import { EditProfileView } from '../components/dashboard/ProfileViews';
 import { NotificationBellButton } from '../components/notifications/NotificationBellButton';
+import { BetaTag } from '../components/BetaTag';
 import { StudentProfileView } from '../components/profile/StudentProfileView';
 import { StudentAvatar } from '../components/StudentAvatar';
 import { ThemeToggle } from '../components/ThemeToggle';
@@ -75,9 +76,12 @@ export function PublicProfilePage() {
             <span className="h-4 w-px bg-slate-200 dark:bg-slate-800" aria-hidden="true" />
             <Link
               to="/app"
-              className="font-display text-lg font-extrabold tracking-[-0.03em] text-slate-950 dark:text-slate-50"
+              className="inline-flex items-center gap-1.5 font-display text-lg font-extrabold tracking-[-0.03em] text-slate-950 dark:text-slate-50"
             >
-              vynlo<span className="text-cobalt-600 dark:text-cobalt-400">.</span>
+              <span>
+                vynlo<span className="text-cobalt-600 dark:text-cobalt-400">.</span>
+              </span>
+              <BetaTag size="xs" />
             </Link>
           </div>
 

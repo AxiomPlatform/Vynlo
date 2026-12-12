@@ -24,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { NotificationPreferencesSection } from '../components/notifications/NotificationPreferencesSection';
+import { BetaTag } from '../components/BetaTag';
 import { StudentAvatar } from '../components/StudentAvatar';
 import { ThemeToggle } from '../components/ThemeToggle';
 import { useAuth } from '../contexts/AuthContext';
@@ -386,9 +387,12 @@ export function NotificationsPage() {
             <span className="h-4 w-px bg-slate-200 dark:bg-slate-800" aria-hidden="true" />
             <Link
               to="/app"
-              className="font-display text-lg font-extrabold tracking-[-0.03em] text-slate-950 dark:text-slate-50"
+              className="inline-flex items-center gap-1.5 font-display text-lg font-extrabold tracking-[-0.03em] text-slate-950 dark:text-slate-50"
             >
-              vynlo<span className="text-cobalt-600 dark:text-cobalt-400">.</span>
+              <span>
+                vynlo<span className="text-cobalt-600 dark:text-cobalt-400">.</span>
+              </span>
+              <BetaTag size="xs" />
             </Link>
           </div>
 

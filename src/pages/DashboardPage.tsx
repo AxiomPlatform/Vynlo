@@ -16,6 +16,7 @@ import {
   Gamepad2,
   Loader2,
   Menu,
+  MessageSquarePlus,
   Palette,
   RefreshCw,
   Search,
@@ -24,6 +25,8 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { BetaFeedbackModal } from '../components/BetaFeedbackModal';
+import { BetaTag } from '../components/BetaTag';
 import { CommunitiesDirectoryView } from '../components/communities/CommunitiesDirectoryView';
 import { CommunityPostCard } from '../components/communities/CommunityPostCard';
 import {
@@ -235,6 +238,7 @@ export function DashboardPage() {
     }
   });
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [modalContext, setModalContext] = useState<ModalContext | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
@@ -970,6 +974,7 @@ export function DashboardPage() {
         onToggleCollapsed={toggleSidebarCollapsed}
         mobileDrawerOpen={mobileDrawerOpen}
         onCloseMobileDrawer={() => setMobileDrawerOpen(false)}
+        onOpenFeedback={() => setFeedbackOpen(true)}
       />
 
       {/* Workspace wrapper */}
@@ -989,9 +994,12 @@ export function DashboardPage() {
             />
             <Link
               to="/"
-              className="font-display text-lg font-extrabold tracking-[-0.03em] text-slate-950 dark:text-slate-50"
+              className="inline-flex items-center gap-1.5 font-display text-lg font-extrabold tracking-[-0.03em] text-slate-950 dark:text-slate-50"
             >
-              vynlo<span className="text-cobalt-600 dark:text-cobalt-400">.</span>
+              <span>
+                vynlo<span className="text-cobalt-600 dark:text-cobalt-400">.</span>
+              </span>
+              <BetaTag size="xs" />
             </Link>
           </div>
 
@@ -1097,6 +1105,16 @@ export function DashboardPage() {
                 <span>Refresh</span>
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => setFeedbackOpen(true)}
+              aria-label="Send beta feedback"
+              title="Send beta feedback"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200/90 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors hover:border-cobalt-300 hover:bg-cobalt-50/60 hover:text-cobalt-700 dark:border-slate-800 dark:bg-[#0D1321] dark:text-slate-300 dark:hover:border-cobalt-500/40 dark:hover:bg-cobalt-500/10 dark:hover:text-cobalt-300 whitespace-nowrap"
+            >
+              <MessageSquarePlus className="h-3.5 w-3.5 text-cobalt-600 dark:text-cobalt-400" />
+              <span className="hidden xl:inline">Beta feedback</span>
+            </button>
             <NotificationBellButton />
             <ThemeToggle variant="icon" />
           </div>
@@ -1897,6 +1915,14 @@ export function DashboardPage() {
 
       {/* Info Modal for upcoming demo tabs */}
       <PreviewModal context={modalContext} onClose={() => setModalContext(null)} />
+
+      {/* Beta Tester Feedback Dialog */}
+      <BetaFeedbackModal
+        open={feedbackOpen}
+        onClose={() => setFeedbackOpen(false)}
+        pagePath={`${location.pathname}${location.search}`}
+        onSubmitted={() => setToastMessage('Thanks! Your beta feedback has been received.')}
+      />
     </div>
   );
 }

@@ -11,6 +11,7 @@ import {
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
+import { BetaTag } from '../components/BetaTag';
 import { StudentAvatar } from '../components/StudentAvatar';
 import { ThemeToggle } from '../components/ThemeToggle';
 import { ImageEditorModal } from '../components/profile/ImageEditorModal';
@@ -412,8 +413,11 @@ export function OnboardingPage() {
       {/* Top Bar */}
       <header className="border-b border-slate-200/80 bg-white dark:border-slate-800 dark:bg-[#0D1321]">
         <div className="mx-auto flex h-16 max-w-[1160px] items-center justify-between px-4 sm:px-6 lg:px-8">
-          <span className="font-display text-[1.25rem] font-extrabold tracking-[-0.03em] text-slate-900 dark:text-slate-50">
-            vynlo<span className="text-cobalt-600 dark:text-cobalt-400">.</span>
+          <span className="inline-flex items-center gap-2 font-display text-[1.25rem] font-extrabold tracking-[-0.03em] text-slate-900 dark:text-slate-50">
+            <span>
+              vynlo<span className="text-cobalt-600 dark:text-cobalt-400">.</span>
+            </span>
+            <BetaTag />
           </span>
 
           <div className="flex items-center gap-3">

@@ -19,6 +19,8 @@ import {
   type AccountProviderDetail,
   type AccountSanctionItem,
   type AuditActionResult,
+  type BetaFeedbackItem,
+  type BetaFeedbackStatus,
   type ModAccountsSummary,
   type ModeratorPermission,
   type ModeratorRole,
@@ -2701,6 +2703,177 @@ export function createModRouter(): express.Router {
         terminated: true,
         sessions: modStore.listActiveSessionViews(req.modSession?.tokenHash),
       });
+    },
+  );
+
+  // ---------------------------------------------------------------------------
+  // 10. Beta Feedback Review & Triage Queue
+  // ---------------------------------------------------------------------------
+  router.get(
+    '/feedback',
+    requirePermission('reports:view'),
+    async (_req: ModAuthedRequest, res: Response) => {
+      const merged = new Map<string, BetaFeedbackItem>();
+      for (const item of modStore.listBetaFeedback()) {
+        merged.set(item.id, item);
+      }
+
+      const adminDb = await getAdminFirestore();
+      if (adminDb) {
+        try {
+          const snap = await adminDb
+            .collection('betaFeedback')
+            .orderBy('createdAt', 'desc')
+            .limit(150)
+            .get();
+          for (const docSnap of snap.docs) {
+            const raw = docSnap.data() as BetaFeedbackItem;
+            const local = merged.get(docSnap.id);
+            if (!local || (raw.updatedAt ?? '') > (local.updatedAt ?? '')) {
+              merged.set(docSnap.id, { ...raw, id: docSnap.id });
+            }
+          }
+        } catch {
+          // Non-fatal: continue with modStore records
+        }
+      }
+
+      const feedback = Array.from(merged.values()).sort((a, b) =>
+        b.createdAt.localeCompare(a.createdAt),
+      );
+      res.status(200).json({
+        firebaseAdminConfigured: isFirebaseAdminConfigured(),
+        feedback,
+      });
+    },
+  );
+
+  router.patch(
+    '/feedback/:id',
+    requirePermission('reports:note'),
+    async (req: ModAuthedRequest, res: Response) => {
+      const mod = req.moderator!;
+      const feedbackId = sanitizeText(req.params.id, 128);
+      if (!feedbackId || !VALID_ID_RE.test(feedbackId)) {
+        res.status(400).json({ error: 'Invalid feedback ID.' });
+        return;
+      }
+
+      const statusRaw = sanitizeText(req.body?.status, 32) as BetaFeedbackStatus;
+      const validStatuses = new Set<BetaFeedbackStatus>([
+        'new',
+        'reviewed',
+        'planned',
+        'resolved',
+        'dismissed',
+      ]);
+      if (!validStatuses.has(statusRaw)) {
+        res.status(400).json({ error: 'Select a valid triage status.' });
+        return;
+      }
+
+      const modNote =
+        typeof req.body?.modNote === 'string' ? sanitizeText(req.body.modNote, 500) : undefined;
+
+      let seedItem: BetaFeedbackItem | undefined;
+      const adminDb = await getAdminFirestore();
+      if (adminDb) {
+        try {
+          const snap = await adminDb.collection('betaFeedback').doc(feedbackId).get();
+          if (snap.exists) {
+            seedItem = { ...(snap.data() as BetaFeedbackItem), id: snap.id };
+          }
+        } catch {
+          // Ignore seed lookup error
+        }
+      }
+
+      if (!seedItem && req.body?.seedItem && typeof req.body.seedItem === 'object') {
+        const raw = req.body.seedItem as Record<string, unknown>;
+        const cat =
+          raw.category === 'bug' ||
+          raw.category === 'feature' ||
+          raw.category === 'ux' ||
+          raw.category === 'other'
+            ? raw.category
+            : 'other';
+        seedItem = {
+          id: feedbackId,
+          authorId: typeof raw.authorId === 'string' ? raw.authorId.slice(0, 128) : 'guest',
+          authorUsername:
+            typeof raw.authorUsername === 'string' ? raw.authorUsername.slice(0, 40) : undefined,
+          authorDisplayName:
+            typeof raw.authorDisplayName === 'string'
+              ? raw.authorDisplayName.slice(0, 60)
+              : undefined,
+          isGuest: Boolean(raw.isGuest),
+          category: cat,
+          rating:
+            typeof raw.rating === 'number' && raw.rating >= 1 && raw.rating <= 5
+              ? Math.round(raw.rating)
+              : undefined,
+          summary: typeof raw.summary === 'string' ? raw.summary.slice(0, 140) : 'Beta feedback',
+          details: typeof raw.details === 'string' ? raw.details.slice(0, 1500) : '',
+          pagePath: typeof raw.pagePath === 'string' ? raw.pagePath.slice(0, 160) : '/',
+          appRelease: 'beta',
+          status: 'new',
+          createdAt:
+            typeof raw.createdAt === 'string' ? raw.createdAt : new Date().toISOString(),
+          updatedAt:
+            typeof raw.updatedAt === 'string' ? raw.updatedAt : new Date().toISOString(),
+        };
+      }
+
+      const updated = modStore.updateBetaFeedbackStatus({
+        id: feedbackId,
+        status: statusRaw,
+        modNote,
+        reviewedByUid: mod.uid,
+        reviewedByLabel: mod.displayLabel,
+        seedItem,
+      });
+
+      if (!updated && !adminDb) {
+        res.status(404).json({ error: 'Feedback item not found.' });
+        return;
+      }
+
+      if (adminDb) {
+        try {
+          const now = new Date().toISOString();
+          await adminDb.collection('betaFeedback').doc(feedbackId).set(
+            {
+              ...(updated ?? {}),
+              id: feedbackId,
+              status: statusRaw,
+              ...(modNote !== undefined ? { modNote: modNote || null } : {}),
+              reviewedByUid: mod.uid,
+              reviewedByLabel: mod.displayLabel,
+              reviewedAt: now,
+              updatedAt: now,
+            },
+            { merge: true },
+          );
+        } catch {
+          // Non-fatal
+        }
+      }
+
+      modStore.appendAudit({
+        actorUid: mod.uid,
+        actorLabel: mod.displayLabel,
+        actorEmail: mod.email,
+        actorRole: mod.role,
+        permissionUsed: 'reports:note',
+        action: 'beta_feedback_triaged',
+        targetType: 'feedback',
+        targetId: feedbackId,
+        result: 'success',
+        summary: `Updated beta feedback ${feedbackId} status to "${statusRaw}".`,
+        reason: modNote || undefined,
+      });
+
+      res.status(200).json({ feedback: updated });
     },
   );
 

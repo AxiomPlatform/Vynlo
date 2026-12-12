@@ -1,12 +1,14 @@
 import { Link } from 'react-router-dom';
 import { ArrowRight, Globe, Mail, MessageCircle, Share2 } from 'lucide-react';
 import type { ModalContext } from '../data/mockData';
+import { BetaTag } from './BetaTag';
 
 type FinalCtaAndFooterProps = {
   onOpenModal: (ctx: ModalContext) => void;
+  onOpenFeedback?: () => void;
 };
 
-export function FinalCtaAndFooter({ onOpenModal }: FinalCtaAndFooterProps) {
+export function FinalCtaAndFooter({ onOpenModal, onOpenFeedback }: FinalCtaAndFooterProps) {
   const openInfoModal = (title: string, description: string) => {
     onOpenModal({
       title,
@@ -49,9 +51,12 @@ export function FinalCtaAndFooter({ onOpenModal }: FinalCtaAndFooterProps) {
             <div className="md:col-span-5">
               <a
                 href="#home"
-                className="font-display text-xl font-extrabold tracking-[-0.03em] text-slate-950 dark:text-slate-50"
+                className="inline-flex items-center gap-2 font-display text-xl font-extrabold tracking-[-0.03em] text-slate-950 dark:text-slate-50"
               >
-                vynlo<span className="text-cobalt-600 dark:text-cobalt-400">.</span>
+                <span>
+                  vynlo<span className="text-cobalt-600 dark:text-cobalt-400">.</span>
+                </span>
+                <BetaTag />
               </a>
               <p className="mt-3 max-w-[38ch] text-sm leading-relaxed text-slate-600 dark:text-slate-400">
                 An independent student social platform for thoughtful discussions, peer Q&amp;A,
@@ -152,15 +157,19 @@ export function FinalCtaAndFooter({ onOpenModal }: FinalCtaAndFooterProps) {
                 <li>
                   <button
                     type="button"
-                    onClick={() =>
-                      openInfoModal(
-                        'Contact Vynlo',
-                        'Have feedback on the homepage preview or suggestions for communities? Contact details will go live with our beta release.',
-                      )
-                    }
-                    className="transition-colors hover:text-slate-950 dark:hover:text-slate-100"
+                    onClick={() => {
+                      if (onOpenFeedback) {
+                        onOpenFeedback();
+                      } else {
+                        openInfoModal(
+                          'Beta Feedback',
+                          'Share bug reports, usability friction, or feature requests with the Vynlo team.',
+                        );
+                      }
+                    }}
+                    className="font-medium text-cobalt-700 transition-colors hover:text-cobalt-800 dark:text-cobalt-400 dark:hover:text-cobalt-300"
                   >
-                    Contact
+                    Send beta feedback
                   </button>
                 </li>
               </ul>

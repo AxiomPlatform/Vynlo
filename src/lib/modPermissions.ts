@@ -232,6 +232,7 @@ export type AuditEntry = {
   action: string;
   targetType:
     | 'report'
+    | 'feedback'
     | 'post'
     | 'comment'
     | 'user'
@@ -477,4 +478,30 @@ export type ModAccountsSummary = {
   staff: number;
   byProvider: Record<string, number>;
 };
+
+export type BetaFeedbackCategory = 'bug' | 'feature' | 'ux' | 'other';
+
+export type BetaFeedbackStatus = 'new' | 'reviewed' | 'planned' | 'resolved' | 'dismissed';
+
+export type BetaFeedbackItem = {
+  id: string;
+  authorId: string;
+  authorUsername?: string;
+  authorDisplayName?: string;
+  isGuest: boolean;
+  category: BetaFeedbackCategory;
+  rating?: number;
+  summary: string;
+  details: string;
+  pagePath: string;
+  appRelease: 'beta';
+  status: BetaFeedbackStatus;
+  modNote?: string;
+  reviewedByUid?: string;
+  reviewedByLabel?: string;
+  reviewedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
 

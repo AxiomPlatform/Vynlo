@@ -4,6 +4,7 @@ import { ArrowLeft, CheckCircle2, X } from 'lucide-react';
 import { CommunitiesDirectoryView } from '../components/communities/CommunitiesDirectoryView';
 import { CommunitySwitcherDropdown } from '../components/communities/JoinedCommunitiesDropdown';
 import { NotificationBellButton } from '../components/notifications/NotificationBellButton';
+import { BetaTag } from '../components/BetaTag';
 import { ThemeToggle } from '../components/ThemeToggle';
 import { useAuth } from '../contexts/AuthContext';
 
@@ -34,9 +35,12 @@ export function CommunitiesPage() {
             <span aria-hidden="true" className="h-4 w-px bg-slate-200 dark:bg-slate-800" />
             <Link
               to="/"
-              className="hidden font-display text-lg font-extrabold tracking-[-0.03em] text-slate-950 sm:inline dark:text-slate-50"
+              className="hidden items-center gap-1.5 font-display text-lg font-extrabold tracking-[-0.03em] text-slate-950 sm:inline-flex dark:text-slate-50"
             >
-              vynlo<span className="text-cobalt-600 dark:text-cobalt-400">.</span>
+              <span>
+                vynlo<span className="text-cobalt-600 dark:text-cobalt-400">.</span>
+              </span>
+              <BetaTag size="xs" />
             </Link>
             <CommunitySwitcherDropdown />
           </div>

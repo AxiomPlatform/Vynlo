@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { BetaTag } from './BetaTag';
 
 type Props = {
   children: ReactNode;
@@ -31,8 +32,11 @@ export class ErrorBoundary extends Component<Props, State> {
       return (
         <div className="flex min-h-screen flex-col items-center justify-center bg-[#F8FAFC] px-4 text-center dark:bg-[#090D16]">
           <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-[#0D1321]">
-            <p className="font-display text-lg font-extrabold tracking-[-0.03em] text-slate-900 dark:text-slate-50">
-              vynlo<span className="text-cobalt-600 dark:text-cobalt-400">.</span>
+            <p className="inline-flex items-center justify-center gap-2 font-display text-lg font-extrabold tracking-[-0.03em] text-slate-900 dark:text-slate-50">
+              <span>
+                vynlo<span className="text-cobalt-600 dark:text-cobalt-400">.</span>
+              </span>
+              <BetaTag />
             </p>
             <h1 className="mt-4 font-display text-xl font-bold text-slate-950 dark:text-slate-50">
               Something went wrong

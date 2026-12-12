@@ -18,6 +18,7 @@ import {
   LayoutDashboard,
   Lock,
   Menu,
+  MessageSquarePlus,
   Palette,
   Plus,
   RefreshCw,
@@ -26,6 +27,7 @@ import {
   Shield,
   ShieldAlert,
   SlidersHorizontal,
+  Star,
   Trash2,
   UserCheck,
   UserMinus,
@@ -33,6 +35,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import { BetaTag } from '../components/BetaTag';
 import { ThemeToggle } from '../components/ThemeToggle';
 import { UserInspectorDrawer } from '../components/mod/UserInspectorDrawer';
 import { AccountsRegistryView } from '../components/mod/AccountsRegistryView';
@@ -52,6 +55,7 @@ import {
   fetchAccountSanctions,
   fetchModAccounts,
   fetchModAuditLogs,
+  fetchModBetaFeedback,
   fetchModeratorsList,
   fetchModOverview,
   fetchModReports,
@@ -75,6 +79,7 @@ import {
   toggleModUserWatchlist,
   touchCachedModSession,
   unlockWithPasskey,
+  updateModBetaFeedback,
   updateModSecurityConfig,
   verifyStepUpWithPasskey,
   fetchLegalDocument,
@@ -98,6 +103,9 @@ import {
   type AccountSanctionItem,
   type AuditActionResult,
   type AuditEntry,
+  type BetaFeedbackCategory,
+  type BetaFeedbackItem,
+  type BetaFeedbackStatus,
   type ModAccountsSummary,
   type ModActiveSessionView,
   type ModeratorRecordView,
@@ -114,6 +122,7 @@ type ModTab =
   | 'overview'
   | 'accounts'
   | 'reports'
+  | 'feedback'
   | 'sanctions'
   | 'themes'
   | 'team'
@@ -313,6 +322,11 @@ export function ModeratorPage() {
   const [reports, setReports] = useState<ModReportItem[]>([]);
   const [reportsAdminConfigured, setReportsAdminConfigured] = useState(false);
   const [reportFilter, setReportFilter] = useState<'all' | ModReportStatus>('all');
+  const [betaFeedback, setBetaFeedback] = useState<BetaFeedbackItem[]>([]);
+  const [feedbackFilter, setFeedbackFilter] = useState<'all' | BetaFeedbackStatus>('all');
+  const [feedbackCategoryFilter, setFeedbackCategoryFilter] = useState<'all' | BetaFeedbackCategory>('all');
+  const [feedbackNoteDrafts, setFeedbackNoteDrafts] = useState<Record<string, string>>({});
+  const [feedbackBusyId, setFeedbackBusyId] = useState<string | null>(null);
   const [sanctions, setSanctions] = useState<AccountSanctionItem[]>([]);
   const [sanctionFilter, setSanctionFilter] = useState<'active' | 'lifted' | 'all'>('active');
   const [moderators, setModerators] = useState<ModeratorRecordView[]>([]);
@@ -837,6 +851,9 @@ export function ModeratorPage() {
           const data = await fetchModReports(tok);
           setReports(data.reports);
           setReportsAdminConfigured(data.firebaseAdminConfigured);
+        } else if (tab === 'feedback') {
+          const data = await fetchModBetaFeedback(tok);
+          setBetaFeedback(data.feedback);
         } else if (tab === 'sanctions') {
           const data = await fetchAccountSanctions(tok);
           setSanctions(data.sanctions);
@@ -1525,6 +1542,34 @@ export function ModeratorPage() {
     }
   };
 
+  const handleTriageFeedback = async (
+    item: BetaFeedbackItem,
+    nextStatus: BetaFeedbackStatus,
+  ) => {
+    const tok = sessionTokenRef.current;
+    if (!tok || feedbackBusyId) return;
+    setFeedbackBusyId(item.id);
+    try {
+      const note =
+        feedbackNoteDrafts[item.id] !== undefined
+          ? feedbackNoteDrafts[item.id]
+          : item.modNote ?? '';
+      const res = await updateModBetaFeedback(tok, item.id, {
+        status: nextStatus,
+        modNote: note,
+        seedItem: item,
+      });
+      setBetaFeedback((prev) =>
+        prev.map((entry) => (entry.id === item.id ? res.feedback ?? { ...entry, status: nextStatus, modNote: note } : entry)),
+      );
+      showToast('success', `Marked feedback as "${nextStatus}".`);
+    } catch (err) {
+      handleApiError(err, 'Could not update feedback status.');
+    } finally {
+      setFeedbackBusyId(null);
+    }
+  };
+
   const handleAddWatchword = () => {
     const clean = watchwordDraft.trim().toLowerCase().slice(0, 40);
     if (clean.length < 2) return;
@@ -1584,6 +1629,19 @@ export function ModeratorPage() {
     return reports.filter((r) => r.status === reportFilter);
   }, [reports, reportFilter]);
 
+  const filteredBetaFeedback = useMemo(() => {
+    return betaFeedback.filter((item) => {
+      if (feedbackFilter !== 'all' && item.status !== feedbackFilter) return false;
+      if (feedbackCategoryFilter !== 'all' && item.category !== feedbackCategoryFilter) return false;
+      return true;
+    });
+  }, [betaFeedback, feedbackFilter, feedbackCategoryFilter]);
+
+  const newFeedbackCount = useMemo(
+    () => betaFeedback.filter((item) => item.status === 'new').length,
+    [betaFeedback],
+  );
+
   const filteredSanctions = useMemo(() => {
     if (sanctionFilter === 'active') return sanctions.filter((s) => s.active);
     if (sanctionFilter === 'lifted') return sanctions.filter((s) => !s.active);
@@ -1641,6 +1699,13 @@ export function ModeratorPage() {
                 ? overview.stats.openReports + overview.stats.escalatedReports
                 : undefined,
             },
+            {
+              id: 'feedback',
+              label: 'Beta Feedback',
+              icon: MessageSquarePlus,
+              visible: canViewReports,
+              count: newFeedbackCount > 0 ? newFeedbackCount : undefined,
+            },
           ] as NavItem[]
         ).filter((i) => i.visible),
       },
@@ -1667,7 +1732,7 @@ export function ModeratorPage() {
       },
     ];
     return groups.filter((g) => g.items.length > 0);
-  }, [role, overview, accountsSummary]);
+  }, [role, overview, accountsSummary, newFeedbackCount]);
 
   // ---------------------------------------------------------------------------
   // STATE 1: Checking eligibility
@@ -1728,6 +1793,7 @@ export function ModeratorPage() {
             <span className="font-semibold tracking-tight text-slate-950 dark:text-slate-50">
               vynlo.
             </span>
+            <BetaTag size="xs" />
             <span className="text-slate-300 dark:text-slate-700">/</span>
             <span className="text-slate-600 dark:text-slate-300">Moderator Console</span>
           </div>
@@ -1874,8 +1940,9 @@ export function ModeratorPage() {
             <Shield className="h-4 w-4" />
           </div>
           <div className="leading-tight">
-            <p className="text-sm font-semibold tracking-tight text-slate-950 dark:text-slate-50">
-              vynlo. mod
+            <p className="inline-flex items-center gap-1.5 text-sm font-semibold tracking-tight text-slate-950 dark:text-slate-50">
+              <span>vynlo. mod</span>
+              <BetaTag size="xs" />
             </p>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
               {roleDef.shortLabel} · Level {roleDef.level}
@@ -2012,17 +2079,19 @@ export function ModeratorPage() {
                 ? 'Passkeys & Policy'
                 : activeTab === 'accounts'
                   ? 'Signed-In Accounts'
-                  : activeTab === 'themes'
-                    ? 'Themes & Access'
-                    : activeTab === 'team'
-                      ? 'Team & Roles'
-                      : activeTab === 'sessions'
-                        ? 'Active Sessions'
-                        : activeTab === 'audit'
-                          ? 'Audit Log'
-                          : activeTab === 'legal'
-                            ? 'Terms & Privacy'
-                            : activeTab}
+                  : activeTab === 'feedback'
+                    ? 'Beta Feedback'
+                    : activeTab === 'themes'
+                      ? 'Themes & Access'
+                      : activeTab === 'team'
+                        ? 'Team & Roles'
+                        : activeTab === 'sessions'
+                          ? 'Active Sessions'
+                          : activeTab === 'audit'
+                            ? 'Audit Log'
+                            : activeTab === 'legal'
+                              ? 'Terms & Privacy'
+                              : activeTab}
             </span>
           </div>
 
@@ -3573,6 +3642,191 @@ export function ModeratorPage() {
                   </div>
                 </form>
               </section>
+            </div>
+          )}
+
+          {/* BETA FEEDBACK TAB */}
+          {activeTab === 'feedback' && (
+            <div className="space-y-6">
+              <div className="flex flex-wrap items-end justify-between gap-4">
+                <div>
+                  <h1 className="text-2xl font-semibold tracking-tight text-slate-950 dark:text-slate-50">
+                    Beta Tester Feedback
+                  </h1>
+                  <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+                    {betaFeedback.length} total · {newFeedbackCount} awaiting review
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-200/70 p-1 dark:bg-slate-800">
+                  {(['all', 'new', 'reviewed', 'planned', 'resolved', 'dismissed'] as const).map(
+                    (status) => (
+                      <button
+                        key={status}
+                        type="button"
+                        onClick={() => setFeedbackFilter(status)}
+                        className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                          feedbackFilter === status
+                            ? 'bg-white text-slate-950 shadow-xs dark:bg-slate-900 dark:text-slate-50'
+                            : 'text-slate-600 hover:text-slate-950 dark:text-slate-400 dark:hover:text-slate-100'
+                        }`}
+                      >
+                        {status === 'all'
+                          ? 'All'
+                          : status === 'dismissed'
+                            ? 'Closed'
+                            : status.charAt(0).toUpperCase() + status.slice(1)}
+                      </button>
+                    ),
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-200/70 p-1 dark:bg-slate-800">
+                  {(['all', 'bug', 'feature', 'ux', 'other'] as const).map((cat) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setFeedbackCategoryFilter(cat)}
+                      className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                        feedbackCategoryFilter === cat
+                          ? 'bg-white text-slate-950 shadow-xs dark:bg-slate-900 dark:text-slate-50'
+                          : 'text-slate-600 hover:text-slate-950 dark:text-slate-400 dark:hover:text-slate-100'
+                      }`}
+                    >
+                      {cat === 'all'
+                        ? 'All types'
+                        : cat === 'ux'
+                          ? 'UX'
+                          : cat.charAt(0).toUpperCase() + cat.slice(1)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {filteredBetaFeedback.length === 0 ? (
+                <div className="rounded-xl border border-slate-200 bg-white p-12 text-center dark:border-slate-800 dark:bg-slate-900">
+                  <MessageSquarePlus className="mx-auto h-7 w-7 text-slate-300 dark:text-slate-700" />
+                  <p className="mt-3 text-sm font-medium text-slate-800 dark:text-slate-200">
+                    No beta feedback matches the current filter
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                    Submissions from the Beta feedback form appear here automatically.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {filteredBetaFeedback.map((item) => {
+                    const busy = feedbackBusyId === item.id;
+                    const noteValue =
+                      feedbackNoteDrafts[item.id] !== undefined
+                        ? feedbackNoteDrafts[item.id]
+                        : item.modNote ?? '';
+                    return (
+                      <article
+                        key={item.id}
+                        className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-700 uppercase dark:bg-slate-800 dark:text-slate-300">
+                                {item.category}
+                              </span>
+                              <span
+                                className={`rounded px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                                  item.status === 'new'
+                                    ? 'bg-cobalt-50 text-cobalt-700 dark:bg-cobalt-500/20 dark:text-cobalt-300'
+                                    : item.status === 'planned'
+                                      ? 'bg-violet-50 text-violet-700 dark:bg-violet-500/20 dark:text-violet-300'
+                                      : item.status === 'resolved'
+                                        ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                                        : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                                }`}
+                              >
+                                {item.status}
+                              </span>
+                              {typeof item.rating === 'number' && item.rating >= 1 && (
+                                <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-600 dark:text-amber-400">
+                                  <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500" />
+                                  {item.rating}/5
+                                </span>
+                              )}
+                            </div>
+                            <h2 className="mt-2 text-base font-semibold text-slate-950 dark:text-slate-50">
+                              {item.summary}
+                            </h2>
+                            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                              From{' '}
+                              <span className="font-medium text-slate-700 dark:text-slate-200">
+                                {item.isGuest
+                                  ? 'Guest visitor'
+                                  : item.authorUsername
+                                    ? `@${item.authorUsername}`
+                                    : item.authorId}
+                              </span>{' '}
+                              · Page <span className="font-mono">{item.pagePath}</span> ·{' '}
+                              {formatTimestamp(item.createdAt)}
+                            </p>
+                          </div>
+                        </div>
+
+                        <p className="mt-3 whitespace-pre-wrap rounded-lg border border-slate-100 bg-slate-50/70 p-3 text-sm leading-relaxed text-slate-700 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-200">
+                          {item.details}
+                        </p>
+
+                        {hasModPermission(currentRole, 'reports:note') && (
+                          <div className="mt-4 space-y-2.5 border-t border-slate-100 pt-3.5 dark:border-slate-800">
+                            <input
+                              type="text"
+                              maxLength={500}
+                              value={noteValue}
+                              onChange={(e) =>
+                                setFeedbackNoteDrafts((prev) => ({
+                                  ...prev,
+                                  [item.id]: e.target.value,
+                                }))
+                              }
+                              placeholder="Optional note (visible to submitter in My submissions)..."
+                              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-cobalt-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                            />
+                            <div className="flex flex-wrap items-center gap-2">
+                              {(
+                                [
+                                  { status: 'reviewed', label: 'Mark reviewed' },
+                                  { status: 'planned', label: 'Planned' },
+                                  { status: 'resolved', label: 'Resolved' },
+                                  { status: 'dismissed', label: 'Close' },
+                                ] as const
+                              ).map((btn) => (
+                                <button
+                                  key={btn.status}
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => void handleTriageFeedback(item, btn.status)}
+                                  className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors disabled:opacity-50 ${
+                                    item.status === btn.status
+                                      ? 'border-cobalt-600 bg-cobalt-600 text-white'
+                                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800'
+                                  }`}
+                                >
+                                  {btn.label}
+                                </button>
+                              ))}
+                              {item.reviewedByLabel && item.reviewedAt && (
+                                <span className="ml-auto text-[11px] text-slate-400">
+                                  Updated {formatTimestamp(item.reviewedAt)} by {item.reviewedByLabel}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
         </main>

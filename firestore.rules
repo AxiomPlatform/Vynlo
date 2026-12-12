@@ -25,6 +25,16 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    function isPlatformModerator() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'abdirahmanxprog@gmail.com'
+        || (
+          'modRole' in request.auth.token
+          && request.auth.token.modRole in ['owner', 'senior_moderator', 'moderator', 'junior_moderator']
+        )
+      );
+    }
+
     function isOwner(userId) {
       return isSignedIn() && request.auth.uid == userId;
     }
@@ -339,6 +349,60 @@ service cloud.firestore {
         && data.blockedUsername.size() >= 1
         && data.blockedUsername.size() <= 20
         && data.createdAt is timestamp;
+    }
+
+    function isValidBetaFeedback(data, feedbackId) {
+      return data.keys().hasAll([
+          'id',
+          'authorId',
+          'isGuest',
+          'category',
+          'summary',
+          'details',
+          'pagePath',
+          'appRelease',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'authorId',
+          'authorUsername',
+          'authorDisplayName',
+          'isGuest',
+          'category',
+          'rating',
+          'summary',
+          'details',
+          'pagePath',
+          'appRelease',
+          'status',
+          'modNote',
+          'reviewedByUid',
+          'reviewedByLabel',
+          'reviewedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string && data.id == feedbackId
+        && data.authorId is string && data.authorId == request.auth.uid
+        && (!('authorUsername' in data) || (data.authorUsername is string && data.authorUsername.size() >= 1 && data.authorUsername.size() <= 40))
+        && (!('authorDisplayName' in data) || (data.authorDisplayName is string && data.authorDisplayName.size() >= 1 && data.authorDisplayName.size() <= 60))
+        && data.isGuest == false
+        && data.category is string && data.category in ['bug', 'feature', 'ux', 'other']
+        && (!('rating' in data) || (data.rating is int && data.rating >= 1 && data.rating <= 5))
+        && data.summary is string && data.summary.size() >= 3 && data.summary.size() <= 140
+        && data.details is string && data.details.size() >= 10 && data.details.size() <= 1500
+        && data.pagePath is string && data.pagePath.size() >= 1 && data.pagePath.size() <= 160
+        && data.appRelease == 'beta'
+        && data.status == 'new'
+        && !('modNote' in data)
+        && !('reviewedByUid' in data)
+        && !('reviewedByLabel' in data)
+        && !('reviewedAt' in data)
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
     }
 
     function isValidStudentProfile(data, userId) {
@@ -1687,6 +1751,41 @@ service cloud.firestore {
       allow delete: if isVerifiedUser()
         && isValidId(roomId)
         && existing().hostUid == request.auth.uid;
+    }
+
+    // -------------------------------------------------------------------------
+    // /betaFeedback/{feedbackId} — Beta Tester Feedback & Moderator Triage
+    // -------------------------------------------------------------------------
+    match /betaFeedback/{feedbackId} {
+      allow get: if isVerifiedUser()
+        && isValidId(feedbackId)
+        && (isPlatformModerator() || (resource != null && resource.data.authorId == request.auth.uid));
+
+      allow list: if isVerifiedUser()
+        && request.query.limit <= 150
+        && (isPlatformModerator() || (resource.data.authorId == request.auth.uid && request.query.limit <= 25));
+
+      allow create: if isVerifiedUser()
+        && isValidId(feedbackId)
+        && isValidBetaFeedback(incoming(), feedbackId);
+
+      allow update: if isPlatformModerator()
+        && isValidId(feedbackId)
+        && incoming().id == existing().id
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().status in ['new', 'reviewed', 'planned', 'resolved', 'dismissed']
+        && (!('modNote' in incoming()) || incoming().modNote == null || (incoming().modNote is string && incoming().modNote.size() <= 500))
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status',
+          'modNote',
+          'reviewedByUid',
+          'reviewedByLabel',
+          'reviewedAt',
+          'updatedAt'
+        ]);
+
+      allow delete: if false;
     }
   }
 }

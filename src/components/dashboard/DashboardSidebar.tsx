@@ -9,6 +9,7 @@ import {
   Compass,
   Home,
   Lock,
+  MessageSquarePlus,
   PanelLeftClose,
   PanelLeftOpen,
   PenSquare,
@@ -18,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useNotifications } from '../../contexts/NotificationContext';
 import type { StudentProfile } from '../../lib/profileService';
+import { BetaTag } from '../BetaTag';
 import { CommunityAvatar } from '../communities/CommunityAvatar';
 import { useMyCommunities } from '../communities/JoinedCommunitiesDropdown';
 import { ThemeToggle } from '../ThemeToggle';
@@ -45,6 +47,7 @@ type DashboardSidebarProps = {
   onToggleCollapsed: () => void;
   mobileDrawerOpen: boolean;
   onCloseMobileDrawer: () => void;
+  onOpenFeedback: () => void;
 };
 
 type NavItem = {
@@ -88,6 +91,7 @@ export function DashboardSidebar({
   onToggleCollapsed,
   mobileDrawerOpen,
   onCloseMobileDrawer,
+  onOpenFeedback,
 }: DashboardSidebarProps) {
   const { unreadCount } = useNotifications();
   const displayUnread = unreadCount > 99 ? '99+' : String(unreadCount);
@@ -123,17 +127,25 @@ export function DashboardSidebar({
             {collapsed ? (
               <Link
                 to="/"
-                title="Vynlo homepage"
-                className="font-display text-xl font-extrabold tracking-[-0.04em] text-slate-950 dark:text-slate-50"
+                title="Vynlo Beta"
+                className="flex flex-col items-center leading-none font-display text-xl font-extrabold tracking-[-0.04em] text-slate-950 dark:text-slate-50"
               >
-                v<span className="text-cobalt-600 dark:text-cobalt-400">.</span>
+                <span>
+                  v<span className="text-cobalt-600 dark:text-cobalt-400">.</span>
+                </span>
+                <span className="mt-0.5 font-mono text-[8px] font-semibold tracking-wider text-cobalt-600 uppercase dark:text-cobalt-400">
+                  beta
+                </span>
               </Link>
             ) : (
               <Link
                 to="/"
-                className="font-display text-[1.35rem] font-extrabold tracking-[-0.03em] text-slate-950 dark:text-slate-50 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-2 font-display text-[1.35rem] font-extrabold tracking-[-0.03em] text-slate-950 dark:text-slate-50 whitespace-nowrap shrink-0"
               >
-                vynlo<span className="text-cobalt-600 dark:text-cobalt-400">.</span>
+                <span>
+                  vynlo<span className="text-cobalt-600 dark:text-cobalt-400">.</span>
+                </span>
+                <BetaTag size="xs" />
               </Link>
             )}
 
@@ -376,8 +388,19 @@ export function DashboardSidebar({
           </nav>
         </div>
 
-        {/* Footer: Theme Toggle + Account Menu */}
-        <div className="mt-4 space-y-2 border-t border-slate-100 pt-3 dark:border-slate-800/80">
+        {/* Footer: Beta Feedback + Theme Toggle + Account Menu */}
+        <div className="mt-4 space-y-1.5 border-t border-slate-100 pt-3 dark:border-slate-800/80">
+          <button
+            type="button"
+            onClick={onOpenFeedback}
+            title={collapsed ? 'Send beta feedback' : undefined}
+            className={`group flex min-h-[38px] w-full items-center rounded-xl text-[13px] font-medium text-slate-600 transition-colors hover:bg-cobalt-50/70 hover:text-cobalt-700 dark:text-slate-400 dark:hover:bg-cobalt-600/15 dark:hover:text-cobalt-300 ${
+              collapsed ? 'justify-center px-0' : 'gap-2.5 px-3 py-2'
+            }`}
+          >
+            <MessageSquarePlus className="h-[17px] w-[17px] shrink-0 text-cobalt-600 dark:text-cobalt-400" />
+            {!collapsed && <span className="truncate">Beta feedback</span>}
+          </button>
           <ThemeToggle variant="row" collapsed={collapsed} />
           <div className={collapsed ? 'flex justify-center' : ''}>
             <UserAccountMenu
@@ -411,9 +434,12 @@ export function DashboardSidebar({
                 <Link
                   to="/"
                   onClick={onCloseMobileDrawer}
-                  className="font-display text-xl font-extrabold tracking-[-0.03em] text-slate-950 dark:text-slate-50"
+                  className="inline-flex items-center gap-2 font-display text-xl font-extrabold tracking-[-0.03em] text-slate-950 dark:text-slate-50"
                 >
-                  vynlo<span className="text-cobalt-600 dark:text-cobalt-400">.</span>
+                  <span>
+                    vynlo<span className="text-cobalt-600 dark:text-cobalt-400">.</span>
+                  </span>
+                  <BetaTag size="xs" />
                 </Link>
                 <button
                   type="button"
@@ -580,6 +606,17 @@ export function DashboardSidebar({
             </div>
 
             <div className="mt-4 space-y-2 border-t border-slate-100 pt-3 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => {
+                  onCloseMobileDrawer();
+                  onOpenFeedback();
+                }}
+                className="flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-cobalt-700 transition-colors hover:bg-cobalt-50 dark:text-cobalt-300 dark:hover:bg-cobalt-600/15"
+              >
+                <MessageSquarePlus className="h-[17px] w-[17px] shrink-0" />
+                <span>Send beta feedback</span>
+              </button>
               <ThemeToggle variant="row" />
               <Link
                 to="/"

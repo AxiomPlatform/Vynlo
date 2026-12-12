@@ -15,6 +15,9 @@ import {
   type AccountSanctionItem,
   type AuditActionResult,
   type AuditEntry,
+  type BetaFeedbackCategory,
+  type BetaFeedbackItem,
+  type BetaFeedbackStatus,
   type ModActiveSessionView,
   type ModeratorRecordView,
   type ModeratorRole,
@@ -124,6 +127,7 @@ type PersistedModState = {
   userAnnotations: Record<string, ModUserAnnotation>;
   signedInAccounts: Record<string, StoredSignedInAccount>;
   legalDocuments: Record<string, { title: string; content: string; updatedAt: string; updatedBy: string }>;
+  betaFeedback: BetaFeedbackItem[];
 };
 
 export type ActiveModSession = {
@@ -420,6 +424,7 @@ function createInitialState(): PersistedModState {
         updatedBy: 'Vynlo Team',
       },
     },
+    betaFeedback: [],
   };
 }
 
@@ -547,6 +552,7 @@ class ModeratorStore {
                 }
               : fallback.legalDocuments.terms,
         },
+        betaFeedback: Array.isArray(parsed.betaFeedback) ? parsed.betaFeedback : [],
       };
       if (isLegacyV1) {
         this.persistState(loaded);
@@ -2045,6 +2051,105 @@ class ModeratorStore {
     };
     this.persistState();
     return { id: docId, ...next };
+  }
+
+  addBetaFeedback(input: {
+    id?: string;
+    authorId: string;
+    authorUsername?: string;
+    authorDisplayName?: string;
+    isGuest: boolean;
+    category: BetaFeedbackCategory;
+    rating?: number;
+    summary: string;
+    details: string;
+    pagePath: string;
+  }): BetaFeedbackItem {
+    const now = new Date().toISOString();
+    const id =
+      input.id && /^[a-zA-Z0-9_-]{4,100}$/.test(input.id)
+        ? input.id
+        : `fb_${crypto.randomBytes(6).toString('hex')}`;
+    const existing = (this.state.betaFeedback ?? []).find((f) => f.id === id);
+    if (existing) return existing;
+
+    const item: BetaFeedbackItem = {
+      id,
+      authorId: input.authorId.slice(0, 128),
+      ...(input.authorUsername ? { authorUsername: input.authorUsername.slice(0, 40) } : {}),
+      ...(input.authorDisplayName ? { authorDisplayName: input.authorDisplayName.slice(0, 60) } : {}),
+      isGuest: input.isGuest,
+      category: input.category,
+      ...(typeof input.rating === 'number' && input.rating >= 1 && input.rating <= 5
+        ? { rating: Math.round(input.rating) }
+        : {}),
+      summary: input.summary.trim().slice(0, 140),
+      details: input.details.trim().slice(0, 1500),
+      pagePath: (input.pagePath.trim() || '/').slice(0, 160),
+      appRelease: 'beta',
+      status: 'new',
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    if (!Array.isArray(this.state.betaFeedback)) {
+      this.state.betaFeedback = [];
+    }
+    this.state.betaFeedback.unshift(item);
+    if (this.state.betaFeedback.length > 500) {
+      this.state.betaFeedback.length = 500;
+    }
+    this.persistState();
+    return item;
+  }
+
+  listBetaFeedback(): BetaFeedbackItem[] {
+    return [...(this.state.betaFeedback ?? [])].sort((a, b) =>
+      b.createdAt.localeCompare(a.createdAt),
+    );
+  }
+
+  listBetaFeedbackByAuthor(authorId: string): BetaFeedbackItem[] {
+    return (this.state.betaFeedback ?? [])
+      .filter((f) => !f.isGuest && f.authorId === authorId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, 25);
+  }
+
+  updateBetaFeedbackStatus(params: {
+    id: string;
+    status: BetaFeedbackStatus;
+    modNote?: string;
+    reviewedByUid: string;
+    reviewedByLabel: string;
+    seedItem?: BetaFeedbackItem;
+  }): BetaFeedbackItem | null {
+    if (!Array.isArray(this.state.betaFeedback)) {
+      this.state.betaFeedback = [];
+    }
+    let idx = this.state.betaFeedback.findIndex((f) => f.id === params.id);
+    if (idx === -1 && params.seedItem) {
+      this.state.betaFeedback.unshift({ ...params.seedItem });
+      idx = 0;
+    }
+    if (idx === -1) return null;
+
+    const now = new Date().toISOString();
+    const cur = this.state.betaFeedback[idx];
+    const next: BetaFeedbackItem = {
+      ...cur,
+      status: params.status,
+      ...(params.modNote !== undefined
+        ? { modNote: params.modNote.trim().slice(0, 500) || undefined }
+        : {}),
+      reviewedByUid: params.reviewedByUid,
+      reviewedByLabel: params.reviewedByLabel.slice(0, 80),
+      reviewedAt: now,
+      updatedAt: now,
+    };
+    this.state.betaFeedback[idx] = next;
+    this.persistState();
+    return next;
   }
 }
 

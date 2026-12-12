@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, ShieldCheck } from 'lucide-react';
+import { BetaTag } from './BetaTag';
 import { ThemeToggle } from './ThemeToggle';
 
 type AuthLayoutProps = {
@@ -32,9 +33,12 @@ export function AuthLayout({
         <div className="mx-auto flex h-16 max-w-[1160px] items-center justify-between px-4 sm:px-6 lg:px-8">
           <Link
             to="/"
-            className="font-display text-[1.25rem] font-extrabold tracking-[-0.03em] text-slate-900 dark:text-slate-50 whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-2 font-display text-[1.25rem] font-extrabold tracking-[-0.03em] text-slate-900 dark:text-slate-50 whitespace-nowrap shrink-0"
           >
-            vynlo<span className="text-cobalt-600 dark:text-cobalt-400">.</span>
+            <span>
+              vynlo<span className="text-cobalt-600 dark:text-cobalt-400">.</span>
+            </span>
+            <BetaTag />
           </Link>
 
           <div className="flex items-center gap-3">
